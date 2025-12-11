@@ -37,3 +37,13 @@ runs/**/*
 # Environment variables / secrets
 .env
 *.env
+*.jpg
+*.jpeg
+*.png
+*.bmp
+*.gif
+*.webp
+*.tif
+*.tiff
+
+datasets_segmentation/
