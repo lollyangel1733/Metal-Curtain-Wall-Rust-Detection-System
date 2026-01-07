@@ -5,14 +5,13 @@
  * 输出: { status: 'queued' | 'running' | 'done' | 'error', result?: object }
  * 说明: 按用户鉴权，任务归属与账户关联；未配置 apiBase 时读取本地 mock。
  */
-import { defineEventHandler, createError, getCookie } from 'h3'
+import { defineEventHandler, createError } from 'h3'
 import { readUserFromEvent, getJobById } from '../_store'
 
 const readToken = (event: any) => {
-  const auth = event.node.req.headers['authorization'] || ''
+  const auth = event.req.headers['authorization'] || ''
   if (typeof auth === 'string' && auth.toLowerCase().startsWith('bearer ')) return auth.slice(7)
-  // 使用 h3 的 getCookie 方法读取 cookie
-  const cookieToken = getCookie(event, 'auth_token')
+  const cookieToken = event.req.headers.cookie?.match(/auth_token=([^;]+)/)?.[1]
   return cookieToken || ''
 }
 
