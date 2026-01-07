@@ -63,7 +63,7 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
     }
 
     private AuthResponse buildAuthResponse(SysUser user) {
-        String token = jwtUtil.generateToken(user.getUsername());
+        String token = jwtUtil.generateToken(user.getUsername(), user.getId());
 
         UserDto userDto = new UserDto();
         userDto.setId(String.valueOf(user.getId()));

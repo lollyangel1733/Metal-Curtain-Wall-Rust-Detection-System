@@ -47,4 +47,18 @@ public class BizDetectionTask {
     private LocalDateTime createdAt;
 
     private LocalDateTime finishedAt;
+
+    public String getModelName() {
+        if (this.modelKey != null && this.modelKey.contains("/")) {
+            String[] parts = this.modelKey.split("/");
+            // 逻辑：寻找 "runs" 后面的第一个部分作为模型名
+            // 例如: runs/rust_yolo11s_train1/weights/best.pt -> rust_yolo11s_train1
+            for (int i = 0; i < parts.length; i++) {
+                if ("runs".equals(parts[i]) && i + 1 < parts.length) {
+                    return parts[i + 1];
+                }
+            }
+        }
+        return this.modelKey; // 如果解析失败或不是那种格式，返回原始key
+    }
 }
