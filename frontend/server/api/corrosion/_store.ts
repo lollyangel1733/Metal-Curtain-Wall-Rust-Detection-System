@@ -43,27 +43,37 @@ const detectionStore = new Map<string, DetectionRecord[]>()
 const jobStore = new Map<string, JobRecord>()
 
 export const readUserFromEvent = (event: H3Event) => {
-  // 调试：打印所有可用信息
+  // 1. 首先尝试从 Authorization header 读取
   const authHeader = getHeader(event, 'authorization') || ''
-  const cookieToken = getCookie(event, 'auth_token')
-  
-  console.log('[readUserFromEvent] Authorization header:', authHeader)
-  console.log('[readUserFromEvent] Cookie token:', cookieToken)
   
   if (authHeader.toLowerCase().startsWith('bearer ')) {
     const token = authHeader.slice(7)
+    console.log('[readUserFromEvent] Checking token from Authorization header:', token.substring(0, 20) + '...')
     const user = findByToken(token)
-    console.log('[readUserFromEvent] User from header:', user)
-    if (user) return user
+    if (user) {
+      console.log('[readUserFromEvent] ✅ User authenticated via Authorization header:', user.username)
+      return user
+    } else {
+      console.log('[readUserFromEvent] ⚠️ Token found in header but user not found. Token might be invalid or expired.')
+    }
   }
   
+  // 2. 如果 header 中没有，尝试从 cookie 读取
+  const cookieToken = getCookie(event, 'auth_token')
   if (cookieToken) {
+    console.log('[readUserFromEvent] Checking token from cookie:', cookieToken.substring(0, 20) + '...')
     const user = findByToken(cookieToken)
-    console.log('[readUserFromEvent] User from cookie:', user)
-    if (user) return user
+    if (user) {
+      console.log('[readUserFromEvent] ✅ User authenticated via cookie:', user.username)
+      return user
+    } else {
+      console.log('[readUserFromEvent] ⚠️ Token found in cookie but user not found. Token might be invalid or expired.')
+    }
   }
   
-  console.log('[readUserFromEvent] No user found')
+  console.log('[readUserFromEvent] ❌ No valid authentication found')
+  console.log('[readUserFromEvent] - Authorization header:', authHeader ? `present (${authHeader.substring(0, 30)}...)` : 'missing')
+  console.log('[readUserFromEvent] - Cookie token:', cookieToken ? `present (${cookieToken.substring(0, 20)}...)` : 'missing')
   return null
 }
 

@@ -47,9 +47,19 @@ export const registerUser = (username: string, password: string) => {
 
 export const findByToken = (token?: string | null) => {
   seed()
-  if (!token) return null
+  if (!token) {
+    console.log('[findByToken] No token provided')
+    return null
+  }
   const username = tokens.get(token)
-  if (!username) return null
+  if (!username) {
+    console.log('[findByToken] Token not found in tokens map. Token:', token.substring(0, 20) + '...')
+    console.log('[findByToken] Available tokens:', Array.from(tokens.keys()).map(t => t.substring(0, 20) + '...'))
+    return null
+  }
   const user = memoryUsers.get(username)
+  if (user) {
+    console.log('[findByToken] ✅ Found user:', username)
+  }
   return user ? sanitize(user) : null
 }

@@ -19,14 +19,24 @@ export function useAuth() {
   const user = useState<AuthUser | null>('auth-user', () => null)
   const loading = useState<boolean>('auth-loading', () => false)
   const error = useState<string>('auth-error', () => '')
-  const tokenCookie = useCookie<string | null>('auth_token', { sameSite: 'lax' })
-  const userCookie = useCookie<AuthUser | null>('auth_user', { sameSite: 'lax' })
+  const tokenCookie = useCookie<string | null>('auth_token', { 
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 60 * 60 * 24 * 7 // 7天
+  })
+  const userCookie = useCookie<AuthUser | null>('auth_user', { 
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 60 * 60 * 24 * 7 // 7天
+  })
   const isAuthenticated = computed(() => Boolean(tokenCookie.value && user.value))
 
   const setSession = (payload: { token: string; user: AuthUser }) => {
     tokenCookie.value = payload.token
     userCookie.value = payload.user
     user.value = payload.user
+    console.log('[useAuth] ✅ Session set, token length:', payload.token.length)
+    console.log('[useAuth] ✅ User:', payload.user.username)
   }
 
   const clearSession = () => {

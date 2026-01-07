@@ -6,12 +6,33 @@ import { ref } from 'vue'
 
 // 获取认证 token 的辅助函数
 const getAuthHeaders = () => {
-  const tokenCookie = useCookie('auth_token')
-  if (tokenCookie.value) {
-    console.log('[useCorrosion] Token found in cookie ✅')
-    return { Authorization: `Bearer ${tokenCookie.value}` }
+  if (process.client) {
+    // 在客户端，从 document.cookie 读取
+    const cookies = document.cookie.split(';').reduce((acc, cookie) => {
+      const [key, value] = cookie.trim().split('=')
+      acc[key] = value
+      return acc
+    }, {} as Record<string, string>)
+    
+    const token = cookies['auth_token']
+    if (token) {
+      console.log('[useCorrosion] ✅ Token found, length:', token.length)
+      return { Authorization: `Bearer ${token}` }
+    }
+    console.warn('[useCorrosion] ⚠️ No auth_token in cookies')
+    return {}
   }
-  console.warn('[useCorrosion] No token found in cookie ⚠️')
+  
+  // 在服务器端，使用 useCookie
+  try {
+    const tokenCookie = useCookie('auth_token')
+    if (tokenCookie.value) {
+      console.log('[useCorrosion] ✅ Token found in SSR')
+      return { Authorization: `Bearer ${tokenCookie.value}` }
+    }
+  } catch (e) {
+    console.warn('[useCorrosion] ⚠️ Error reading cookie in SSR:', e)
+  }
   return {}
 }
 
@@ -201,34 +222,53 @@ export function useCorrosion() {
           const res = await $fetch<any>('/api/corrosion/detect', {
             method: 'POST',
             body: form,
-            headers: getAuthHeaders()
+            headers: getAuthHeaders(),
+            credentials: 'include'
           })
           if (res?.success) {
             handleResult(res, inputUrl, file.name, taskId, batchId)
           } else {
             console.error('检测失败', res)
-            progressText.value = res?.message || '检测失败'
+            const errorMsg = res?.message || '检测失败'
+            progressText.value = errorMsg
             const t = tasks.value.find((x: TaskItem) => x.id === taskId)
             if (t) {
               t.status = 'error'
-              t.message = res?.message || '检测失败'
+              t.message = errorMsg
             }
-            pushLog(`检测失败: ${file.name}`)
+            pushLog(`检测失败: ${file.name} - ${errorMsg}`)
           }
-        } catch (err) {
+        } catch (err: any) {
           console.error('检测请求异常', err)
-          progressText.value = '请求异常，查看控制台'
-          const t = tasks.value.find((x: TaskItem) => x.id === taskId)
-          if (t) {
-            t.status = 'error'
-            t.message = '请求异常'
+          const errorMsg = err?.data?.message || err?.message || '请求异常'
+          
+          // 特别处理 401 认证错误
+          if (err?.statusCode === 401) {
+            progressText.value = '认证失败，请重新登录'
+            const t = tasks.value.find((x: TaskItem) => x.id === taskId)
+            if (t) {
+              t.status = 'error'
+              t.message = '认证失败，请重新登录'
+            }
+            pushLog(`认证失败: ${file.name}`)
+          } else {
+            progressText.value = errorMsg
+            const t = tasks.value.find((x: TaskItem) => x.id === taskId)
+            if (t) {
+              t.status = 'error'
+              t.message = errorMsg
+            }
+            pushLog(`请求异常: ${file.name} - ${errorMsg}`)
           }
-          pushLog(`请求异常: ${file.name}`)
         }
         done += 1
         progressText.value = `完成 ${done}/${files.value.length}`
       }
       progressText.value = '完成'
+    } catch (error) {
+      console.error('同步检测过程中发生未预期的错误', error)
+      progressText.value = '检测过程异常，部分任务可能未完成'
+      pushLog('同步检测发生异常，请查看任务列表')
     } finally {
       busy.value = false
     }
@@ -267,50 +307,97 @@ export function useCorrosion() {
           const enq = await $fetch<{ success: boolean; job_id?: string; message?: string }>('/api/corrosion/enqueue', {
             method: 'POST',
             body: form,
-            headers: getAuthHeaders()
+            headers: getAuthHeaders(),
+            credentials: 'include'
           })
           if (!enq?.success || !enq.job_id) {
             console.error('入队失败', enq)
+            const errorMsg = enq?.message || '入队失败'
             const t = tasks.value.find((x: TaskItem) => x.id === taskId)
-            if (t) { t.status = 'error'; t.message = enq?.message || '入队失败' }
-            pushLog(`入队失败: ${file.name}`)
+            if (t) { t.status = 'error'; t.message = errorMsg }
+            pushLog(`入队失败: ${file.name} - ${errorMsg}`)
+            done += 1
+            progressText.value = `处理中 ${done}/${files.value.length} (失败: ${file.name})`
             continue
           }
           jobId = enq.job_id
           pushLog(`已入队: ${file.name}, job=${jobId}`)
-        } catch (err) {
+        } catch (err: any) {
           console.error('入队请求异常', err)
+          const errorMsg = err?.data?.message || err?.message || '入队异常'
           const t = tasks.value.find((x: TaskItem) => x.id === taskId)
-          if (t) { t.status = 'error'; t.message = '入队异常' }
-          pushLog(`入队异常: ${file.name}`)
+          
+          // 特别处理 401 认证错误
+          if (err?.statusCode === 401) {
+            if (t) { t.status = 'error'; t.message = '认证失败，请重新登录' }
+            pushLog(`认证失败: ${file.name}`)
+          } else {
+            if (t) { t.status = 'error'; t.message = errorMsg }
+            pushLog(`入队异常: ${file.name} - ${errorMsg}`)
+          }
+          
+          done += 1
+          progressText.value = `处理中 ${done}/${files.value.length} (失败: ${file.name})`
           continue
         }
 
         const poll = async (): Promise<void> => {
-          const jr = await $fetch<any>(`/api/corrosion/jobs/${jobId}`, {
-            headers: getAuthHeaders()
-          })
-          if (jr?.status === 'done' && jr.result?.success) {
-            handleResult(jr.result, inputUrl, file.name, taskId, batchId)
-            pushLog(`队列完成: ${file.name}`)
-            return
-          }
-          if (jr?.status === 'error') {
-            console.error('队列任务错误', jr)
+          try {
+            const jr = await $fetch<any>(`/api/corrosion/jobs/${jobId}`, {
+              headers: getAuthHeaders(),
+              credentials: 'include'
+            })
+            if (jr?.status === 'done' && jr.result?.success) {
+              handleResult(jr.result, inputUrl, file.name, taskId, batchId)
+              pushLog(`队列完成: ${file.name}`)
+              return
+            }
+            if (jr?.status === 'error') {
+              console.error('队列任务错误', jr)
+              const t = tasks.value.find((x: TaskItem) => x.id === taskId)
+              if (t) { t.status = 'error'; t.message = jr?.message || '队列任务错误' }
+              pushLog(`队列任务错误: ${file.name}`)
+              return
+            }
+            await new Promise((r) => setTimeout(r, 800))
+            return poll()
+          } catch (err: any) {
+            console.error('查询任务状态失败', err)
             const t = tasks.value.find((x: TaskItem) => x.id === taskId)
-            if (t) { t.status = 'error'; t.message = jr?.message || '队列任务错误' }
-            pushLog(`队列任务错误: ${file.name}`)
-            return
+            
+            // 处理 401 认证错误
+            if (err?.statusCode === 401) {
+              if (t) { t.status = 'error'; t.message = '认证失败，请重新登录' }
+              pushLog(`认证失败: ${file.name} - 请重新登录`)
+              return // 不要抛出错误，让其他任务继续执行
+            }
+            
+            // 处理其他错误
+            const errorMsg = err?.data?.message || err?.message || '查询任务状态异常'
+            if (t) { 
+              t.status = 'error'
+              t.message = errorMsg 
+            }
+            pushLog(`任务查询失败: ${file.name} - ${errorMsg}`)
+            return // 不要抛出错误，让其他任务继续执行
           }
-          await new Promise((r) => setTimeout(r, 800))
-          return poll()
         }
 
-        await poll()
+        try {
+          await poll()
+        } catch (err) {
+          console.error('轮询任务失败', err)
+          // 确保错误被捕获，不影响其他任务
+        }
+        
         done += 1
         progressText.value = `完成 ${done}/${files.value.length}`
       }
       progressText.value = '完成'
+    } catch (error) {
+      console.error('队列检测过程中发生未预期的错误', error)
+      progressText.value = '检测过程异常，部分任务可能未完成'
+      pushLog('队列检测发生异常，请查看任务列表')
     } finally {
       busy.value = false
     }
