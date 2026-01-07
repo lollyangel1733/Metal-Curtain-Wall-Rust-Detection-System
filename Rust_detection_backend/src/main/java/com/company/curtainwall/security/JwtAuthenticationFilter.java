@@ -30,12 +30,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             String token = authHeader.substring(7);
             if (jwtUtil.validateToken(token)) {
                 String username = jwtUtil.getUsernameFromToken(token);
-                
+                Long userId = jwtUtil.getUserIdFromToken(token); // 新增：解析ID
                 // Simple authentication setup
                 // In a production app, you might want to load UserDetails from DB here
                 UsernamePasswordAuthenticationToken authentication = 
                         new UsernamePasswordAuthenticationToken(username, null, new ArrayList<>());
-                
+                authentication.setDetails(userId);
                 SecurityContextHolder.getContext().setAuthentication(authentication);
             }
         }

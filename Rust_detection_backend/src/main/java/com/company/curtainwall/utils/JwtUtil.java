@@ -25,21 +25,36 @@ public class JwtUtil {
 
     @PostConstruct
     public void init() {
+        // Initialize the key here
         this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
     }
 
-    public String generateToken(String username) {
+    // 【Modified】generateToken with userId
+    public String generateToken(String username, Long userId) {
         return Jwts.builder()
                 .setSubject(username)
+                .claim("userId", userId)
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + expirationTime))
+                // FIX: Use 'this.key' instead of 'getSigningKey()'
                 .signWith(key, SignatureAlgorithm.HS256)
                 .compact();
     }
 
+    // 【New】Get userId from Token
+    public Long getUserIdFromToken(String token) {
+        Claims claims = Jwts.parserBuilder()
+                // FIX: Use 'this.key' instead of 'getSigningKey()'
+                .setSigningKey(key)
+                .build()
+                .parseClaimsJws(token)
+                .getBody();
+        return claims.get("userId", Long.class);
+    }
+
     public String getUsernameFromToken(String token) {
         Claims claims = Jwts.parserBuilder()
-                .setSigningKey(key)
+                .setSigningKey(key) // This was already correct
                 .build()
                 .parseClaimsJws(token)
                 .getBody();
