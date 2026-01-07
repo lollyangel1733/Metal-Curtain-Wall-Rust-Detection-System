@@ -5,17 +5,71 @@
  * 输出: { success: boolean; image_base64: string; metrics: object; params: object }
  * 说明: 按用户鉴权，记录与账户关联；未配置 apiBase 时使用本地 mock。
  */
-import { defineEventHandler, readMultipartFormData, createError } from 'h3'
+import { defineEventHandler, readMultipartFormData, createError, getCookie } from 'h3'
 import { readUserFromEvent, createMockDetection } from './_store'
 
 const readToken = (event: any) => {
-  const auth = event.req.headers['authorization'] || ''
-  if (typeof auth === 'string' && auth.toLowerCase().startsWith('bearer ')) return auth.slice(7)
-  const cookieToken = event.req.headers.cookie?.match(/auth_token=([^;]+)/)?.[1]
+  // 优先从 Authorization header 读取
+  const auth = event.node.req.headers['authorization'] || ''
+  console.log('[detect.post] Authorization header:', auth || 'NOT FOUND')
+  if (typeof auth === 'string' && auth.toLowerCase().startsWith('bearer ')) {
+    const token = auth.slice(7)
+    console.log('[detect.post] Token from header:', token.substring(0, 20) + '...')
+    return token
+  }
+  // 然后从 cookie 读取
+  const cookieToken = getCookie(event, 'auth_token')
+  console.log('[detect.post] Token from cookie:', cookieToken ? cookieToken.substring(0, 20) + '...' : 'NOT FOUND')
   return cookieToken || ''
 }
 
 export default defineEventHandler(async (event) => {
+  const config = useRuntimeConfig()
+  const apiBase = config.public.apiBase || ''
+
+  // 如果配置了后端地址，直接转发请求，不在前端验证
+  if (apiBase) {
+    const form = await readMultipartFormData(event)
+    if (!form) {
+      throw createError({ statusCode: 400, statusMessage: '未收到上传数据' })
+    }
+
+    const fd = new FormData()
+    for (const part of form) {
+      if (part.filename) {
+        // 将文件名中的 / 替换为 \ (macOS 转 Windows 路径格式)
+        const windowsFilename = part.filename.replace(/\//g, '\\')
+        const blob = new Blob([new Uint8Array(part.data)], { type: part.type || 'application/octet-stream' })
+        fd.append(part.name || 'file', blob, windowsFilename)
+      } else {
+        fd.append(part.name || '', part.data.toString())
+      }
+    }
+
+    // 读取 token 并转发给后端
+    const token = readToken(event)
+    console.log('[detect.post] Token found:', token ? '✅ Yes' : '❌ No')
+    const headers: Record<string, string> = {}
+    if (token) {
+      headers.Authorization = `Bearer ${token}`
+      console.log('[detect.post] Forwarding to backend with Authorization header')
+    } else {
+      console.log('[detect.post] ⚠️ WARNING: No token to forward!')
+    }
+
+    console.log('[detect.post] Calling:', `${apiBase}/detect`)
+    const resp = await fetch(`${apiBase}/detect`, { method: 'POST', body: fd, headers })
+    if (!resp.ok) {
+      const errorText = await resp.text()
+      throw createError({ 
+        statusCode: resp.status, 
+        statusMessage: `后端检测接口调用失败: ${errorText}` 
+      })
+    }
+    return await resp.json()
+  }
+
+  // 未配置后端时使用本地 Mock
   const user = readUserFromEvent(event)
   if (!user) {
     throw createError({ statusCode: 401, statusMessage: '未登录，无法进行检测' })
@@ -26,8 +80,6 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: '未收到上传数据' })
   }
 
-  const config = useRuntimeConfig()
-  const apiBase = config.public.apiBase || ''
   const params: any = { model: '', conf: 0.25, iou: 0.45, imgsz: 640, max_det: 300 }
   let filePart: any = null
 
@@ -43,27 +95,6 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: '缺少文件' })
   }
 
-  if (apiBase) {
-    const fd = new FormData()
-    const blob = new Blob([new Uint8Array(filePart.data)], { type: filePart.type || 'application/octet-stream' })
-    fd.append(filePart.name || 'file', blob, filePart.filename)
-    fd.append('model', params.model)
-    fd.append('conf', String(params.conf))
-    fd.append('iou', String(params.iou))
-    fd.append('imgsz', String(params.imgsz))
-    fd.append('max_det', String(params.max_det))
-
-    const token = readToken(event)
-    const headers: Record<string, string> = {}
-    if (token) headers.Authorization = `Bearer ${token}`
-
-    const resp = await fetch(`${apiBase}/detect`, { method: 'POST', body: fd, headers })
-    if (!resp.ok) {
-      throw createError({ statusCode: resp.status, statusMessage: '后端检测接口调用失败' })
-    }
-    return await resp.json()
-  }
-
   const mock = createMockDetection(user.id, user.username, { data: filePart.data, filename: filePart.filename }, {
     model: String(params.model || 'yolo11s.pt'),
     conf: Number(params.conf ?? 0.25),
@@ -71,5 +102,5 @@ export default defineEventHandler(async (event) => {
     imgsz: Number(params.imgsz ?? 640),
     max_det: Number(params.max_det ?? 300)
   })
-  return { success: true, ...mock }
+  return mock
 })

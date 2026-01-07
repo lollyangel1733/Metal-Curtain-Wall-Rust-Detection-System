@@ -4,6 +4,17 @@
  */
 import { ref } from 'vue'
 
+// 获取认证 token 的辅助函数
+const getAuthHeaders = () => {
+  const tokenCookie = useCookie('auth_token')
+  if (tokenCookie.value) {
+    console.log('[useCorrosion] Token found in cookie ✅')
+    return { Authorization: `Bearer ${tokenCookie.value}` }
+  }
+  console.warn('[useCorrosion] No token found in cookie ⚠️')
+  return {}
+}
+
 interface ModelItem {
   key: string
   name: string
@@ -99,11 +110,19 @@ export function useCorrosion() {
     const outputUrl = data.image_base64 ? `data:image/png;base64,${data.image_base64}` : ''
     previewSrc.value = outputUrl
     inputPreviewSrc.value = inputUrl
+    
+    // 检查后端是否返回了 metrics
+    if (!data.metrics) {
+      console.warn('⚠️ 后端返回 metrics 为 null，检测可能失败或后端未正确计算指标')
+      progressText.value = '⚠️ 后端未返回检测指标，请检查后端日志'
+      pushLog(`警告: ${filename} - 后端返回 metrics 为 null`)
+    }
+    
     const m = data.metrics || {}
     const met: DetectionMetrics = {
-      count: m['检测数量'] ?? m.count ?? m.box_count,
-      area_ratio: m['面积比例'] ?? m.area_ratio,
-      avg_conf: m['平均置信度'] ?? m.avg_conf ?? m.max_conf
+      count: m['检测数量'] ?? m.count ?? m.box_count ?? 0,
+      area_ratio: m['面积比例'] ?? m.area_ratio ?? 0,
+      avg_conf: m['平均置信度'] ?? m.avg_conf ?? m.max_conf ?? 0
     }
     metrics.value = met
     const p: DetectParams = {
@@ -118,10 +137,15 @@ export function useCorrosion() {
       filename,
       base64Length: data.image_base64 ? data.image_base64.length : 0,
       metrics: met,
+      metricsIsNull: !data.metrics,
       params: p
     })
     if ((met.count ?? 0) === 0) {
-      progressText.value = '模型未检出目标（count=0），可尝试降低 conf 或换权重'
+      if (!data.metrics) {
+        progressText.value = '⚠️ 后端未返回检测指标 (metrics: null)'
+      } else {
+        progressText.value = '模型未检出目标（count=0），可尝试降低 conf 或换权重'
+      }
     }
     let batchOrder: number | undefined
     if (taskId) {
@@ -160,9 +184,13 @@ export function useCorrosion() {
       for (const file of files.value) {
         const inputUrl = URL.createObjectURL(file)
         const taskId = `${Date.now()}-${Math.random().toString(16).slice(2)}`
-        tasks.value.unshift({ id: taskId, filename: file.name, mode: 'sync', status: 'running', batchId, model: params.value.model, batchOrder })
+        // 将路径中的 / 替换为 \ (macOS 转 Windows 路径格式)
+        const windowsStyleFilename = file.name.replace(/\//g, '\\')
+        tasks.value.unshift({ id: taskId, filename: windowsStyleFilename, mode: 'sync', status: 'running', batchId, model: params.value.model, batchOrder })
         const form = new FormData()
-        form.append('file', file)
+        // 创建新的 File 对象，使用转换后的文件名
+        const renamedFile = new File([file], windowsStyleFilename, { type: file.type })
+        form.append('file', renamedFile)
         form.append('model', params.value.model)
         form.append('conf', String(params.value.conf))
         form.append('iou', String(params.value.iou))
@@ -172,7 +200,8 @@ export function useCorrosion() {
         try {
           const res = await $fetch<any>('/api/corrosion/detect', {
             method: 'POST',
-            body: form
+            body: form,
+            headers: getAuthHeaders()
           })
           if (res?.success) {
             handleResult(res, inputUrl, file.name, taskId, batchId)
@@ -219,10 +248,14 @@ export function useCorrosion() {
         const inputUrl = URL.createObjectURL(file)
         inputPreviewSrc.value = inputUrl
         const taskId = `${Date.now()}-${Math.random().toString(16).slice(2)}`
-        tasks.value.unshift({ id: taskId, filename: file.name, mode: 'queue', status: 'running', batchId, model: params.value.model, batchOrder })
+        // 将路径中的 / 替换为 \ (macOS 转 Windows 路径格式)
+        const windowsStyleFilename = file.name.replace(/\//g, '\\')
+        tasks.value.unshift({ id: taskId, filename: windowsStyleFilename, mode: 'queue', status: 'running', batchId, model: params.value.model, batchOrder })
 
         const form = new FormData()
-        form.append('file', file)
+        // 创建新的 File 对象，使用转换后的文件名
+        const renamedFile = new File([file], windowsStyleFilename, { type: file.type })
+        form.append('file', renamedFile)
         form.append('model', params.value.model)
         form.append('conf', String(params.value.conf))
         form.append('iou', String(params.value.iou))
@@ -233,7 +266,8 @@ export function useCorrosion() {
         try {
           const enq = await $fetch<{ success: boolean; job_id?: string; message?: string }>('/api/corrosion/enqueue', {
             method: 'POST',
-            body: form
+            body: form,
+            headers: getAuthHeaders()
           })
           if (!enq?.success || !enq.job_id) {
             console.error('入队失败', enq)
@@ -253,7 +287,9 @@ export function useCorrosion() {
         }
 
         const poll = async (): Promise<void> => {
-          const jr = await $fetch<any>(`/api/corrosion/jobs/${jobId}`)
+          const jr = await $fetch<any>(`/api/corrosion/jobs/${jobId}`, {
+            headers: getAuthHeaders()
+          })
           if (jr?.status === 'done' && jr.result?.success) {
             handleResult(jr.result, inputUrl, file.name, taskId, batchId)
             pushLog(`队列完成: ${file.name}`)

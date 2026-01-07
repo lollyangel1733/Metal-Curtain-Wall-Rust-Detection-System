@@ -43,17 +43,27 @@ const detectionStore = new Map<string, DetectionRecord[]>()
 const jobStore = new Map<string, JobRecord>()
 
 export const readUserFromEvent = (event: H3Event) => {
+  // 调试：打印所有可用信息
   const authHeader = getHeader(event, 'authorization') || ''
+  const cookieToken = getCookie(event, 'auth_token')
+  
+  console.log('[readUserFromEvent] Authorization header:', authHeader)
+  console.log('[readUserFromEvent] Cookie token:', cookieToken)
+  
   if (authHeader.toLowerCase().startsWith('bearer ')) {
     const token = authHeader.slice(7)
     const user = findByToken(token)
+    console.log('[readUserFromEvent] User from header:', user)
     if (user) return user
   }
-  const cookieToken = getCookie(event, 'auth_token')
+  
   if (cookieToken) {
     const user = findByToken(cookieToken)
+    console.log('[readUserFromEvent] User from cookie:', user)
     if (user) return user
   }
+  
+  console.log('[readUserFromEvent] No user found')
   return null
 }
 
