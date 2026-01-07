@@ -30,6 +30,7 @@ public class SecurityConfig {
                         .requestMatchers("/benchmarks/**").permitAll()
                         .requestMatchers("/api/corrosion/models").permitAll() // Frontend forwarding path
                         .requestMatchers("/api/corrosion/benchmarks").permitAll() // Frontend forwarding path
+                        .requestMatchers("/images/**").permitAll() // Allow access to uploaded images
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 

@@ -5,13 +5,17 @@
  * 输出: { status: 'queued' | 'running' | 'done' | 'error', result?: object }
  * 说明: 按用户鉴权，任务归属与账户关联；未配置 apiBase 时读取本地 mock。
  */
-import { defineEventHandler, createError } from 'h3'
+import { defineEventHandler, createError, getCookie } from 'h3'
 import { readUserFromEvent, getJobById } from '../_store'
 
 const readToken = (event: any) => {
-  const auth = event.req.headers['authorization'] || ''
-  if (typeof auth === 'string' && auth.toLowerCase().startsWith('bearer ')) return auth.slice(7)
-  const cookieToken = event.req.headers.cookie?.match(/auth_token=([^;]+)/)?.[1]
+  // 优先从 Authorization header 读取
+  const auth = event.node.req.headers['authorization'] || ''
+  if (typeof auth === 'string' && auth.toLowerCase().startsWith('bearer ')) {
+    return auth.slice(7)
+  }
+  // 然后从 cookie 读取
+  const cookieToken = getCookie(event, 'auth_token')
   return cookieToken || ''
 }
 
@@ -23,22 +27,32 @@ export default defineEventHandler(async (event) => {
 
   const config = useRuntimeConfig()
   const apiBase = config.public.apiBase || ''
+  console.log(`[jobs.get] Querying job: ${jobId}, apiBase: ${apiBase || 'NONE (Mock Mode)'}`)
   
   // 1. 如果配置了后端地址，直接转发请求，不在前端验证本地用户
   if (apiBase) {
     const token = readToken(event)
     const headers: Record<string, string> = {}
-    if (token) headers.Authorization = `Bearer ${token}`
+    if (token) {
+      headers.Authorization = `Bearer ${token}`
+    } else {
+      console.log('[jobs.get] ⚠️ No token found for backend request')
+    }
     
     try {
+      console.log(`[jobs.get] Forwarding to: ${apiBase}/jobs/${jobId}`)
       const resp = await fetch(`${apiBase}/jobs/${jobId}`, { headers })
+      
       if (!resp.ok) {
-        // 如果后端返回 401，这里也会抛出 401，前端会捕获并提示登录
+        console.error(`[jobs.get] Backend error: ${resp.status} ${resp.statusText}`)
+        // 如果后端返回 401，这里也会抛出 401
         throw createError({ statusCode: resp.status, statusMessage: '查询任务失败' })
       }
-      return await resp.json()
+      
+      const data = await resp.json()
+      return data
     } catch (e: any) {
-      // 保持原有错误状态码
+      console.error('[jobs.get] Request failed:', e.message)
       throw createError({ 
         statusCode: e.statusCode || 500, 
         statusMessage: e.statusMessage || e.message 
@@ -49,6 +63,7 @@ export default defineEventHandler(async (event) => {
   // 2. Mock 模式下才验证本地用户
   const user = readUserFromEvent(event)
   if (!user) {
+    console.warn('[jobs.get] Mock mode: User not logged in locally')
     throw createError({ statusCode: 401, statusMessage: '未登录，无法查询任务' })
   }
 

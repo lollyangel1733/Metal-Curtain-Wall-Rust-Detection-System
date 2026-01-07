@@ -45,12 +45,13 @@ public class FileStorageUtil {
         // 4. 构建【相对路径】用于返回 (不包含 projectRoot)
         Path relativePath = Paths.get(ROOT_DIR_NAME, String.valueOf(userId), UPLOAD_SUB_DIR, filename);
 
-        return relativePath.toString();
+        // 统一转换为正斜杠
+        return relativePath.toString().replace(File.separator, "/");
     }
 
     /**
      * 生成输出路径
-     * 输出相对路径: images\101\outputs\abc_detected.png
+     * 输出相对路径: images/101/outputs/abc_detected.png
      * 同时会在硬盘上物理创建 outputs 文件夹
      */
     public String generateOutputPath(String inputRelativePathStr) {
@@ -87,9 +88,10 @@ public class FileStorageUtil {
         }
 
         // 3. 构建【相对路径】用于返回
-        // 结果: images\101\outputs\abc_detected.png
+        // 结果: images/101/outputs/abc_detected.png
         Path relativeOutputPath = Paths.get(ROOT_DIR_NAME, userId, OUTPUT_SUB_DIR, newFilename);
 
-        return relativeOutputPath.toString();
+        // 统一转换为正斜杠
+        return relativeOutputPath.toString().replace(File.separator, "/");
     }
 }

@@ -172,8 +172,13 @@ public class HistoryController {
         List<Map<String, Object>> tasks = taskList.stream().map(t -> {
             Map<String, Object> map = new HashMap<>();
             map.put("job_id", t.getJobId());
-            map.put("input_image", t.getInputImagePath());
-            map.put("output_image", t.getOutputImagePath());
+
+            String inputPath = t.getInputImagePath();
+            map.put("input_image", inputPath != null ? inputPath.replace("\\", "/") : null);
+
+            String outputPath = t.getOutputImagePath();
+            map.put("output_image", outputPath != null ? outputPath.replace("\\", "/") : null);
+
             map.put("status", t.getStatus());
 
             if (t.getResultMetrics() != null) {

@@ -128,7 +128,10 @@ export function useCorrosion() {
 
   const handleResult = (data: any, inputUrl: string, filename: string, taskId?: string, batchId?: string) => {
     if (!data) return
-    const outputUrl = data.image_base64 ? `data:image/png;base64,${data.image_base64}` : ''
+    const outputUrl = data.image_base64 
+      ? `data:image/png;base64,${data.image_base64}` 
+      : (data.output_image_url || '')
+    
     previewSrc.value = outputUrl
     inputPreviewSrc.value = inputUrl
     
@@ -181,7 +184,7 @@ export function useCorrosion() {
     }
     pushLog(`检测成功: ${filename}, count=${met.count ?? '-'}, model=${p.model}`)
     gallery.value.unshift({
-      id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      id: taskId || `${Date.now()}-${Math.random().toString(16).slice(2)}`,
       input: inputUrl,
       output: outputUrl,
       metrics: met,
@@ -278,127 +281,150 @@ export function useCorrosion() {
     if (!files.value.length) return
     busy.value = true
     try {
-      progressText.value = '检测中...'
-      const batchId = `${Date.now()}-${Math.random().toString(16).slice(2)}`
+      progressText.value = '正在提交批量任务...'
+      
+      const form = new FormData()
+      // 添加所有文件
+      for (const file of files.value) {
+        const windowsStyleFilename = file.name.replace(/\//g, '\\')
+        const renamedFile = new File([file], windowsStyleFilename, { type: file.type })
+        form.append('files', renamedFile)
+      }
+      
+      // 添加参数
+      form.append('model', params.value.model)
+      form.append('conf', String(params.value.conf))
+      form.append('iou', String(params.value.iou))
+      form.append('imgsz', String(params.value.imgsz))
+      form.append('max_det', String(params.value.max_det))
+
+      // 1. 提交批量任务
+      const res = await $fetch<any>('/api/corrosion/batch', {
+        method: 'POST',
+        body: form,
+        headers: getAuthHeaders(),
+        credentials: 'include'
+      })
+
+      if (!res?.success || !res?.data?.batch_no) {
+        throw new Error(res?.message || '批量提交失败')
+      }
+
+      const batchNo = res.data.batch_no
+      const totalFiles = res.data.total_files || files.value.length
+      pushLog(`批量任务提交成功: ${batchNo} (共 ${totalFiles} 个文件)`)
+      
       batchSeq.value += 1
       const batchOrder = batchSeq.value
-      currentBatchId.value = batchId
-      let done = 0
-      for (const file of files.value) {
-        const inputUrl = URL.createObjectURL(file)
-        inputPreviewSrc.value = inputUrl
-        const taskId = `${Date.now()}-${Math.random().toString(16).slice(2)}`
-        // 将路径中的 / 替换为 \ (macOS 转 Windows 路径格式)
-        const windowsStyleFilename = file.name.replace(/\//g, '\\')
-        tasks.value.unshift({ id: taskId, filename: windowsStyleFilename, mode: 'queue', status: 'running', batchId, model: params.value.model, batchOrder })
+      currentBatchId.value = batchNo
+      progressText.value = `批量处理中 (0/${totalFiles})...`
 
-        const form = new FormData()
-        // 创建新的 File 对象，使用转换后的文件名
-        const renamedFile = new File([file], windowsStyleFilename, { type: file.type })
-        form.append('file', renamedFile)
-        form.append('model', params.value.model)
-        form.append('conf', String(params.value.conf))
-        form.append('iou', String(params.value.iou))
-        form.append('imgsz', String(params.value.imgsz))
-        form.append('max_det', String(params.value.max_det))
-
-        let jobId: string | undefined
+      // 2. 轮询批次状态
+      const pollBatch = async () => {
         try {
-          const enq = await $fetch<{ success: boolean; job_id?: string; message?: string }>('/api/corrosion/enqueue', {
-            method: 'POST',
-            body: form,
+          const batchRes = await $fetch<any>(`/api/corrosion/batch/${batchNo}`, {
             headers: getAuthHeaders(),
             credentials: 'include'
           })
-          if (!enq?.success || !enq.job_id) {
-            console.error('入队失败', enq)
-            const errorMsg = enq?.message || '入队失败'
-            const t = tasks.value.find((x: TaskItem) => x.id === taskId)
-            if (t) { t.status = 'error'; t.message = errorMsg }
-            pushLog(`入队失败: ${file.name} - ${errorMsg}`)
-            done += 1
-            progressText.value = `处理中 ${done}/${files.value.length} (失败: ${file.name})`
-            continue
-          }
-          jobId = enq.job_id
-          pushLog(`已入队: ${file.name}, job=${jobId}`)
-        } catch (err: any) {
-          console.error('入队请求异常', err)
-          const errorMsg = err?.data?.message || err?.message || '入队异常'
-          const t = tasks.value.find((x: TaskItem) => x.id === taskId)
-          
-          // 特别处理 401 认证错误
-          if (err?.statusCode === 401) {
-            if (t) { t.status = 'error'; t.message = '认证失败，请重新登录' }
-            pushLog(`认证失败: ${file.name}`)
-          } else {
-            if (t) { t.status = 'error'; t.message = errorMsg }
-            pushLog(`入队异常: ${file.name} - ${errorMsg}`)
-          }
-          
-          done += 1
-          progressText.value = `处理中 ${done}/${files.value.length} (失败: ${file.name})`
-          continue
-        }
 
-        const poll = async (): Promise<void> => {
-          try {
-            const jr = await $fetch<any>(`/api/corrosion/jobs/${jobId}`, {
-              headers: getAuthHeaders(),
-              credentials: 'include'
+          if (batchRes?.success && batchRes?.data) {
+            const info = batchRes.data.batch_info
+            const taskList = batchRes.data.tasks || []
+            
+            // 更新进度文本
+            progressText.value = `批量处理中 (${info.progress || '?'})...`
+            
+            // 同步任务列表到前端 tasks
+            // 这里我们只添加新的或更新已有的，避免重复
+            taskList.forEach((t: any) => {
+              const existingTask = tasks.value.find(x => x.id === t.job_id)
+              const taskStatus = t.status === 'done' ? 'done' : (t.status === 'error' ? 'error' : 'running')
+              
+              if (existingTask) {
+                existingTask.status = taskStatus
+                existingTask.metrics = t.metrics
+                existingTask.message = t.error_msg || (taskStatus === 'done' ? '完成' : '处理中')
+                
+                // 如果完成了，且没有添加到画廊，则直接使用 batch details 中的路径
+                if (taskStatus === 'done' && !gallery.value.find(g => g.id === t.job_id)) {
+                   const config = useRuntimeConfig()
+                   const apiBase = (config.public.apiBase as string) || 'http://127.0.0.1:8000'
+                   const baseUrl = apiBase.replace(/\/$/, '')
+                   
+                   // 构建图片 URL
+                   // 1. 替换所有的反斜杠 \ 为正斜杠 /
+                   // 2. 确保以 / 开头
+                   const normalizePath = (p: string) => {
+                     if (!p) return ''
+                     let path = p.replace(/\\/g, '/')
+                     if (!path.startsWith('/')) {
+                       path = '/' + path
+                     }
+                     return path
+                   }
+
+                   const inputImgPath = normalizePath(t.input_image)
+                   const outputImgPath = normalizePath(t.output_image)
+                   
+                   const inputUrl = inputImgPath ? `${baseUrl}${inputImgPath}` : ''
+                   const outputUrl = outputImgPath ? `${baseUrl}${outputImgPath}` : ''
+                   
+                   if (outputUrl) {
+                      const resData = {
+                        metrics: t.metrics,
+                        output_image_url: outputUrl,
+                        params: params.value // 批量任务通常使用统一参数
+                      }
+                      const fileName = t.input_image ? t.input_image.split(/[/\\]/).pop() : `Task ${t.job_id}`
+                      handleResult(resData, inputUrl, fileName, t.job_id, batchNo)
+                   }
+                }
+              } else {
+                // 新任务
+                tasks.value.unshift({
+                  id: t.job_id,
+                  filename: t.input_image ? t.input_image.split(/[/\\]/).pop() : `Task ${t.job_id}`,
+                  mode: 'queue',
+                  status: taskStatus,
+                  batchId: batchNo,
+                  batchOrder: batchOrder,
+                  model: params.value.model,
+                  message: t.error_msg
+                })
+              }
             })
-            if (jr?.status === 'done' && jr.result?.success) {
-              handleResult(jr.result, inputUrl, file.name, taskId, batchId)
-              pushLog(`队列完成: ${file.name}`)
-              return
-            }
-            if (jr?.status === 'error') {
-              console.error('队列任务错误', jr)
-              const t = tasks.value.find((x: TaskItem) => x.id === taskId)
-              if (t) { t.status = 'error'; t.message = jr?.message || '队列任务错误' }
-              pushLog(`队列任务错误: ${file.name}`)
-              return
-            }
-            await new Promise((r) => setTimeout(r, 800))
-            return poll()
-          } catch (err: any) {
-            console.error('查询任务状态失败', err)
-            const t = tasks.value.find((x: TaskItem) => x.id === taskId)
-            
-            // 处理 401 认证错误
-            if (err?.statusCode === 401) {
-              if (t) { t.status = 'error'; t.message = '认证失败，请重新登录' }
-              pushLog(`认证失败: ${file.name} - 请重新登录`)
-              return // 不要抛出错误，让其他任务继续执行
-            }
-            
-            // 处理其他错误
-            const errorMsg = err?.data?.message || err?.message || '查询任务状态异常'
-            if (t) { 
-              t.status = 'error'
-              t.message = errorMsg 
-            }
-            pushLog(`任务查询失败: ${file.name} - ${errorMsg}`)
-            return // 不要抛出错误，让其他任务继续执行
-          }
-        }
 
-        try {
-          await poll()
-        } catch (err) {
-          console.error('轮询任务失败', err)
-          // 确保错误被捕获，不影响其他任务
+            // 检查是否所有任务都已完成（防止后端状态更新滞后导致无限轮询）
+            const allTasksDone = taskList.length > 0 && taskList.every((t: any) => ['done', 'error'].includes(t.status))
+
+            if (info.status === 'done' || info.status === 'partial_error' || allTasksDone) {
+              progressText.value = (info.status === 'done' || allTasksDone) ? '批量处理完成' : '批量处理完成(部分失败)'
+              pushLog(`批量任务结束: ${batchNo}`)
+              busy.value = false
+              return // 结束轮询
+            }
+          }
+        } catch (e) {
+          console.error('轮询批次失败', e)
         }
         
-        done += 1
-        progressText.value = `完成 ${done}/${files.value.length}`
+        // 继续轮询
+        setTimeout(pollBatch, 2000)
       }
-      progressText.value = '完成'
-    } catch (error) {
-      console.error('队列检测过程中发生未预期的错误', error)
-      progressText.value = '检测过程异常，部分任务可能未完成'
-      pushLog('队列检测发生异常，请查看任务列表')
-    } finally {
+
+      pollBatch()
+
+    } catch (error: any) {
+      console.error('批量检测请求异常', error)
+      const errorMsg = error?.data?.message || error?.message || '请求异常'
+      
+      if (error?.statusCode === 401) {
+        progressText.value = '认证失败，请重新登录'
+        pushLog(`认证失败: 请重新登录`)
+      } else {
+        progressText.value = errorMsg
+        pushLog(`批量请求异常: ${errorMsg}`)
+      }
       busy.value = false
     }
   }

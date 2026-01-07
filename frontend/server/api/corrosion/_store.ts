@@ -39,8 +39,20 @@ export interface JobRecord {
   message?: string
 }
 
+export interface BatchRecord {
+  batchNo: string
+  userId: string
+  username: string
+  totalCount: number
+  processedCount: number
+  status: 'processing' | 'done' | 'partial_error'
+  createdAt: string
+  jobs: string[] // job IDs
+}
+
 const detectionStore = new Map<string, DetectionRecord[]>()
 const jobStore = new Map<string, JobRecord>()
+const batchStore = new Map<string, BatchRecord>()
 
 export const readUserFromEvent = (event: H3Event) => {
   // 1. 首先尝试从 Authorization header 读取
@@ -107,17 +119,72 @@ export const createMockDetection = (userId: string, username: string, file: { da
 }
 
 export const createMockJob = (userId: string, username: string, file: { data: Buffer | Uint8Array; filename?: string }, params: DetectParams): JobRecord => {
-  const job: JobRecord = { id: makeId(), userId, username, status: 'done' }
-  const detection = createMockDetection(userId, username, file, params)
-  job.status = 'done'
-  job.result = detection
-  jobStore.set(job.id, job)
+  const jobId = `job_${makeId()}`
+  const job: JobRecord = {
+    id: jobId,
+    userId,
+    username,
+    status: 'queued',
+    message: 'Queued'
+  }
+  jobStore.set(jobId, job)
+
+  // 模拟异步处理
+  setTimeout(() => {
+    job.status = 'running'
+    setTimeout(() => {
+      const result = createMockDetection(userId, username, file, params)
+      job.result = result
+      job.status = 'done'
+      job.message = 'Done'
+    }, 2000)
+  }, 1000)
+
   return job
 }
 
-export const getJobById = (jobId: string, userId: string) => {
-  const job = jobStore.get(jobId)
-  if (!job) return null
-  if (job.userId !== userId) return null
-  return job
+export const createMockBatch = (userId: string, username: string, files: Array<{ data: Buffer | Uint8Array; filename?: string }>, params: DetectParams) => {
+  const batchNo = `batch_${makeId()}`
+  const jobIds: string[] = []
+
+  // Create jobs for each file
+  files.forEach(file => {
+    const job = createMockJob(userId, username, file, params)
+    jobIds.push(job.id)
+  })
+
+  const batch: BatchRecord = {
+    batchNo,
+    userId,
+    username,
+    totalCount: files.length,
+    processedCount: 0,
+    status: 'processing',
+    createdAt: new Date().toISOString(),
+    jobs: jobIds
+  }
+
+  batchStore.set(batchNo, batch)
+
+  // Simulate batch processing updates
+  let completed = 0
+  const interval = setInterval(() => {
+    completed++
+    const currentBatch = batchStore.get(batchNo)
+    if (currentBatch) {
+      currentBatch.processedCount = completed
+      if (completed >= files.length) {
+        currentBatch.status = 'done'
+        clearInterval(interval)
+      }
+    }
+  }, 1500)
+
+  return batch
+}
+
+export const getJobById = (id: string, userId: string) => {
+  const job = jobStore.get(id)
+  if (job && job.userId === userId) return job
+  return null
 }
