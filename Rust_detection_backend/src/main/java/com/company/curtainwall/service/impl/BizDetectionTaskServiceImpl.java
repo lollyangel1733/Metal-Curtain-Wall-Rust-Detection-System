@@ -16,13 +16,16 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.scheduling.annotation.Async;
-import org.springframework.security.core.context.SecurityContextHolder; // 【新增导入】
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.File;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -51,40 +54,34 @@ public class BizDetectionTaskServiceImpl extends ServiceImpl<BizDetectionTaskMap
     @Autowired
     private SysAiModelService sysAiModelService;
 
+    // 【配置】模型文件的基础目录（请修改为你实际存放 .pt 文件的文件夹）
+    // Windows 例子: "D:/project_data/models/"
+    // Linux 例子: "/app/data/models/"
+    private static final String MODEL_BASE_DIR = "models" + File.separator;
+
     // =========================================================
-    // 【新增】获取当前登录用户ID
+    // 获取当前登录用户ID
     // =========================================================
     private Long getCurrentUserId() {
         try {
-            // 假设你在 JwtAuthenticationFilter 中使用了 authentication.setDetails(userId)
-            // 或者是使用了 CustomUserDetails
             Object details = SecurityContextHolder.getContext().getAuthentication().getDetails();
             if (details instanceof Long) {
                 return (Long) details;
             }
-            // 如果你用的是 CustomUserDetails 方案，这里应该是:
-            // Object principal =
-            // SecurityContextHolder.getContext().getAuthentication().getPrincipal();
-            // if (principal instanceof CustomUserDetails) { return
-            // ((CustomUserDetails)principal).getId(); }
-
         } catch (Exception e) {
             // ignore
         }
-        // 如果未登录，抛出异常或返回 null (视业务需求而定)
         throw new RuntimeException("用户未登录或Token无效");
     }
 
-    // 辅助方法：生成结果图片路径
-    private String generateOutputPath(String inputPath) {
-        int lastDot = inputPath.lastIndexOf('.');
-        String base = inputPath.substring(0, lastDot);
-        return base + "_detected.png";
-    }
-
-    // 辅助方法：根据 modelKey 解析真实文件路径
+    // 辅助方法：智能解析模型路径
     private String resolveModelPath(String modelKey) {
-        // 1. 尝试从数据库查找
+        // 1. 如果用户传的就是绝对路径，直接返回
+        if (modelKey.contains("/") || modelKey.contains("\\")) {
+            return modelKey;
+        }
+
+        // 2. 尝试从数据库查找映射
         SysAiModel sysAiModel = sysAiModelService.getOne(new LambdaQueryWrapper<SysAiModel>()
                 .eq(SysAiModel::getModelKey, modelKey)
                 .last("LIMIT 1"));
@@ -93,18 +90,21 @@ public class BizDetectionTaskServiceImpl extends ServiceImpl<BizDetectionTaskMap
             return sysAiModel.getFilePath();
         }
 
-        // 2. 如果没找到，或者已经是路径（包含 / 或 \），则原样返回，作为兜底
+        // 3. 【智能兜底】数据库没找到？去默认文件夹找 models/modelKey.pt
+        String potentialPath = MODEL_BASE_DIR + modelKey + ".pt";
+        if (Files.exists(Paths.get(potentialPath))) {
+            return Paths.get(potentialPath).toAbsolutePath().toString();
+        }
+
+        // 4. 还没找到，就按原样扔给 Python (可能会报错)
         return modelKey;
     }
 
     private BizDetectionTask buildBaseTask(String model, String path, BigDecimal conf, BigDecimal iou, Integer imgsz,
-            Integer maxDet) {
+            Integer maxDet, Long userId) {
         BizDetectionTask task = new BizDetectionTask();
         task.setJobId("job_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16));
-
-        // 【修改】动态获取 userId
-        task.setUserId(getCurrentUserId());
-
+        task.setUserId(userId);
         task.setModelKey(model);
         task.setInputImagePath(path);
         task.setParamConf(conf != null ? conf : BigDecimal.valueOf(0.25));
@@ -118,19 +118,21 @@ public class BizDetectionTaskServiceImpl extends ServiceImpl<BizDetectionTaskMap
     @Override
     public BizDetectionTask processSyncDetection(MultipartFile file, String model, BigDecimal conf, BigDecimal iou,
             Integer imgsz, Integer maxDet) throws IOException {
-        String inputPath = fileStorageUtil.saveFile(file);
-        String outputPath = generateOutputPath(inputPath);
+        Long userId = getCurrentUserId();
 
-        // buildBaseTask 内部已经调用 getCurrentUserId()
-        BizDetectionTask task = buildBaseTask(model, inputPath, conf, iou, imgsz, maxDet);
+        // 1. 使用带 userId 的保存逻辑
+        String inputPath = fileStorageUtil.saveFile(file, userId);
+        String outputPath = fileStorageUtil.generateOutputPath(inputPath);
+
+        BizDetectionTask task = buildBaseTask(model, inputPath, conf, iou, imgsz, maxDet, userId);
 
         try {
-            // 【修改】解析模型路径
+            // 2. 解析真实模型路径
             String realModelPath = resolveModelPath(model);
 
             JsonNode resultNode = pythonInferenceUtil.runInference(
                     inputPath,
-                    realModelPath,
+                    realModelPath, // 传给 Python 的是绝对路径
                     outputPath,
                     task.getParamConf(),
                     task.getParamIou(),
@@ -159,9 +161,11 @@ public class BizDetectionTaskServiceImpl extends ServiceImpl<BizDetectionTaskMap
     @Override
     public String enqueueTask(MultipartFile file, String model, BigDecimal conf, BigDecimal iou, Integer imgsz,
             Integer maxDet) throws IOException {
-        String inputPath = fileStorageUtil.saveFile(file);
+        Long userId = getCurrentUserId();
+        // 使用带 userId 的保存
+        String inputPath = fileStorageUtil.saveFile(file, userId);
 
-        BizDetectionTask task = buildBaseTask(model, inputPath, conf, iou, imgsz, maxDet);
+        BizDetectionTask task = buildBaseTask(model, inputPath, conf, iou, imgsz, maxDet, userId);
         task.setStatus("queued");
         this.save(task);
 
@@ -170,13 +174,14 @@ public class BizDetectionTaskServiceImpl extends ServiceImpl<BizDetectionTaskMap
         return task.getJobId();
     }
 
-    @Override // 记得在接口声明
+    @Override
     @Async
     public void processTaskAsync(BizDetectionTask task) {
         try {
-            String outputPath = generateOutputPath(task.getInputImagePath());
+            // 使用工具类生成路径
+            String outputPath = fileStorageUtil.generateOutputPath(task.getInputImagePath());
 
-            // 【修改】解析模型路径 (从 task.getModelKey() 获取，而不是 getModelName())
+            // 解析路径
             String realModelPath = resolveModelPath(task.getModelKey());
 
             JsonNode resultNode = pythonInferenceUtil.runInference(
@@ -203,6 +208,7 @@ public class BizDetectionTaskServiceImpl extends ServiceImpl<BizDetectionTaskMap
         task.setFinishedAt(LocalDateTime.now());
         this.updateById(task);
 
+        // 批量更新逻辑... (此处省略，保持原样即可)
         if (task.getBatchId() != null) {
             BizTaskBatch batch = batchMapper.selectById(task.getBatchId());
             if (batch != null) {
@@ -210,7 +216,6 @@ public class BizDetectionTaskServiceImpl extends ServiceImpl<BizDetectionTaskMap
                 BizTaskBatch updateBatch = new BizTaskBatch();
                 updateBatch.setId(batch.getId());
                 updateBatch.setProcessedCount(newProcessedCount);
-
                 if (newProcessedCount >= batch.getTotalCount()) {
                     updateBatch.setStatus("done");
                 }
@@ -223,13 +228,12 @@ public class BizDetectionTaskServiceImpl extends ServiceImpl<BizDetectionTaskMap
     @Transactional(rollbackFor = Exception.class)
     public String processBatchUpload(MultipartFile[] files, String datasetName, String model, BigDecimal conf,
             BigDecimal iou) throws IOException {
+        Long userId = getCurrentUserId();
+
         BizTaskBatch batch = new BizTaskBatch();
         String batchNo = "batch_" + System.currentTimeMillis();
         batch.setBatchNo(batchNo);
-
-        // 【修改】动态获取 userId
-        batch.setUserId(getCurrentUserId());
-
+        batch.setUserId(userId);
         batch.setName(datasetName != null && !datasetName.isEmpty() ? datasetName : "Dataset " + batchNo);
         batch.setTotalCount(files.length);
         batch.setProcessedCount(0);
@@ -238,14 +242,11 @@ public class BizDetectionTaskServiceImpl extends ServiceImpl<BizDetectionTaskMap
         batch.setUpdatedAt(LocalDateTime.now());
         batchService.save(batch);
 
-        // 注意：buildBaseTask 内部也会调用 getCurrentUserId，所以这里不用再传 userId
-        // 但是在循环里，为了性能，最好把 userId 提出来，不过 buildBaseTask 封装了其他逻辑，暂且保持现状
-        // 如果想优化，可以将 userId 作为参数传入 buildBaseTask
-
         List<BizDetectionTask> tasks = new ArrayList<>();
         for (MultipartFile file : files) {
-            String path = fileStorageUtil.saveFile(file);
-            BizDetectionTask task = buildBaseTask(model, path, conf, iou, 640, 300);
+            // 循环内带 userId 保存
+            String path = fileStorageUtil.saveFile(file, userId);
+            BizDetectionTask task = buildBaseTask(model, path, conf, iou, 640, 300, userId);
             task.setBatchId(batch.getId());
             task.setStatus("queued");
             tasks.add(task);
