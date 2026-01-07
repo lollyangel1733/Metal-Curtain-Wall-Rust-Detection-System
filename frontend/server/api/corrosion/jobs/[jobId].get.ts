@@ -16,11 +16,6 @@ const readToken = (event: any) => {
 }
 
 export default defineEventHandler(async (event) => {
-  const user = readUserFromEvent(event)
-  if (!user) {
-    throw createError({ statusCode: 401, statusMessage: '未登录，无法查询任务' })
-  }
-
   const jobId = event.context.params?.jobId
   if (!jobId) {
     throw createError({ statusCode: 400, statusMessage: '缺少jobId' })
@@ -28,15 +23,33 @@ export default defineEventHandler(async (event) => {
 
   const config = useRuntimeConfig()
   const apiBase = config.public.apiBase || ''
+  
+  // 1. 如果配置了后端地址，直接转发请求，不在前端验证本地用户
   if (apiBase) {
     const token = readToken(event)
     const headers: Record<string, string> = {}
     if (token) headers.Authorization = `Bearer ${token}`
-    const resp = await fetch(`${apiBase}/jobs/${jobId}`, { headers })
-    if (!resp.ok) {
-      throw createError({ statusCode: resp.status, statusMessage: '查询任务失败' })
+    
+    try {
+      const resp = await fetch(`${apiBase}/jobs/${jobId}`, { headers })
+      if (!resp.ok) {
+        // 如果后端返回 401，这里也会抛出 401，前端会捕获并提示登录
+        throw createError({ statusCode: resp.status, statusMessage: '查询任务失败' })
+      }
+      return await resp.json()
+    } catch (e: any) {
+      // 保持原有错误状态码
+      throw createError({ 
+        statusCode: e.statusCode || 500, 
+        statusMessage: e.statusMessage || e.message 
+      })
     }
-    return await resp.json()
+  }
+
+  // 2. Mock 模式下才验证本地用户
+  const user = readUserFromEvent(event)
+  if (!user) {
+    throw createError({ statusCode: 401, statusMessage: '未登录，无法查询任务' })
   }
 
   const job = getJobById(jobId, user.id)
