@@ -60,14 +60,16 @@ export function useCorrosion() {
 
   const fetchModels = async () => {
     try {
-      const res = await $fetch<{ success: boolean; models?: ModelItem[] }>('/api/corrosion/models')
-      if (res?.success && res.models?.length) {
-        models.value = res.models
+      const res = await $fetch<any>('/api/corrosion/models')
+      // 兼容嵌套的 data 结构和扁平结构
+      const modelsList = res?.data?.models || res?.models
+      if (res?.success && modelsList?.length) {
+        models.value = modelsList
         // 仅在当前选择无效或为空时才回落到第一个模型，避免覆盖用户选择
         const current = params.value.model
-        const hasCurrent = res.models.some((m) => m.key === current)
+        const hasCurrent = modelsList.some((m: ModelItem) => m.key === current)
         if (!current || !hasCurrent) {
-          params.value.model = res.models[0].key
+          params.value.model = modelsList[0].key
         }
         pushLog('模型列表加载成功')
       }

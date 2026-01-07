@@ -5,13 +5,14 @@
  * 输出: { success: boolean; job_id?: string }
  * 说明: 按用户鉴权，队列记录与账户关联；未配置 apiBase 时使用本地 mock 并立即完成。
  */
-import { defineEventHandler, readMultipartFormData, createError } from 'h3'
+import { defineEventHandler, readMultipartFormData, createError, getCookie } from 'h3'
 import { readUserFromEvent, createMockJob } from './_store'
 
 const readToken = (event: any) => {
-  const auth = event.req.headers['authorization'] || ''
+  const auth = event.node.req.headers['authorization'] || ''
   if (typeof auth === 'string' && auth.toLowerCase().startsWith('bearer ')) return auth.slice(7)
-  const cookieToken = event.req.headers.cookie?.match(/auth_token=([^;]+)/)?.[1]
+  // 使用 h3 的 getCookie 方法读取 cookie
+  const cookieToken = getCookie(event, 'auth_token')
   return cookieToken || ''
 }
 

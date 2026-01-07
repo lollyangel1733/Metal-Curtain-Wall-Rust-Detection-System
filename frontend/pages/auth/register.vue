@@ -49,13 +49,17 @@ const handleSubmit = async () => {
   }
   const res = await register(form)
   if (res.success) {
-    message.value = '注册成功，已自动登录'
-    setTimeout(() => router.push('/corrosion'), 300)
+    message.value = '注册成功，正在跳转...'
+    // 使用 setTimeout 确保消息显示，然后强制跳转
+    setTimeout(() => {
+      window.location.href = '/corrosion'
+    }, 100)
   }
 }
 
+// 如果已登录，直接跳转
 if (process.client && isAuthenticated.value) {
-  router.push('/corrosion')
+  window.location.href = '/corrosion'
 }
 </script>
 

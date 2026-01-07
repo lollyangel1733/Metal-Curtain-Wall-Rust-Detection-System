@@ -37,13 +37,16 @@ const handleSubmit = async () => {
   message.value = ''
   const res = await login(form)
   if (res.success) {
-    message.value = '登录成功，正在跳转到检测页'
-    setTimeout(() => router.push('/corrosion'), 300)
+    message.value = '登录成功，正在跳转...'
+    console.log('Login success, redirecting to /corrosion')
+    // 立即跳转，不等待
+    window.location.href = '/corrosion'
   }
 }
 
+// 如果已登录，直接跳转
 if (process.client && isAuthenticated.value) {
-  router.push('/corrosion')
+  window.location.href = '/corrosion'
 }
 </script>
 

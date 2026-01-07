@@ -64,9 +64,12 @@ export function useAuth() {
     loading.value = true
     error.value = ''
     try {
-      const res = await $fetch<AuthResponse>('/api/auth/login', { method: 'POST', body: payload })
-      if (res?.success && res.token && res.user) {
-        setSession({ token: res.token, user: res.user })
+      const res = await $fetch<any>('/api/auth/login', { method: 'POST', body: payload })
+      // 处理嵌套的 data 结构
+      const token = res?.data?.token || res?.token
+      const user = res?.data?.user || res?.user
+      if (res?.success && token && user) {
+        setSession({ token, user })
         return { success: true }
       }
       const msg = res?.message || '登录失败'
@@ -85,9 +88,12 @@ export function useAuth() {
     loading.value = true
     error.value = ''
     try {
-      const res = await $fetch<AuthResponse>('/api/auth/register', { method: 'POST', body: payload })
-      if (res?.success && res.token && res.user) {
-        setSession({ token: res.token, user: res.user })
+      const res = await $fetch<any>('/api/auth/register', { method: 'POST', body: payload })
+      // 处理嵌套的 data 结构
+      const token = res?.data?.token || res?.token
+      const user = res?.data?.user || res?.user
+      if (res?.success && token && user) {
+        setSession({ token, user })
         return { success: true }
       }
       const msg = res?.message || '注册失败'
