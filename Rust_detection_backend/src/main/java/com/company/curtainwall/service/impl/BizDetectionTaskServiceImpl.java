@@ -1,12 +1,15 @@
 package com.company.curtainwall.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.company.curtainwall.entity.BizDetectionTask;
 import com.company.curtainwall.entity.BizTaskBatch;
+import com.company.curtainwall.entity.SysAiModel;
 import com.company.curtainwall.mapper.BizDetectionTaskMapper;
 import com.company.curtainwall.mapper.BizTaskBatchMapper;
 import com.company.curtainwall.service.BizDetectionTaskService;
 import com.company.curtainwall.service.BizTaskBatchService;
+import com.company.curtainwall.service.SysAiModelService;
 import com.company.curtainwall.utils.FileStorageUtil;
 import com.company.curtainwall.utils.PythonInferenceUtil;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -45,6 +48,9 @@ public class BizDetectionTaskServiceImpl extends ServiceImpl<BizDetectionTaskMap
     @Autowired
     private BizTaskBatchMapper batchMapper;
 
+    @Autowired
+    private SysAiModelService sysAiModelService;
+
     // =========================================================
     // 【新增】获取当前登录用户ID
     // =========================================================
@@ -57,8 +63,10 @@ public class BizDetectionTaskServiceImpl extends ServiceImpl<BizDetectionTaskMap
                 return (Long) details;
             }
             // 如果你用的是 CustomUserDetails 方案，这里应该是:
-            // Object principal = SecurityContextHolder.getContext().getAuthentication().getPrincipal();
-            // if (principal instanceof CustomUserDetails) { return ((CustomUserDetails)principal).getId(); }
+            // Object principal =
+            // SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+            // if (principal instanceof CustomUserDetails) { return
+            // ((CustomUserDetails)principal).getId(); }
 
         } catch (Exception e) {
             // ignore
@@ -74,8 +82,23 @@ public class BizDetectionTaskServiceImpl extends ServiceImpl<BizDetectionTaskMap
         return base + "_detected.png";
     }
 
+    // 辅助方法：根据 modelKey 解析真实文件路径
+    private String resolveModelPath(String modelKey) {
+        // 1. 尝试从数据库查找
+        SysAiModel sysAiModel = sysAiModelService.getOne(new LambdaQueryWrapper<SysAiModel>()
+                .eq(SysAiModel::getModelKey, modelKey)
+                .last("LIMIT 1"));
+
+        if (sysAiModel != null && sysAiModel.getFilePath() != null) {
+            return sysAiModel.getFilePath();
+        }
+
+        // 2. 如果没找到，或者已经是路径（包含 / 或 \），则原样返回，作为兜底
+        return modelKey;
+    }
+
     private BizDetectionTask buildBaseTask(String model, String path, BigDecimal conf, BigDecimal iou, Integer imgsz,
-                                           Integer maxDet) {
+            Integer maxDet) {
         BizDetectionTask task = new BizDetectionTask();
         task.setJobId("job_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16));
 
@@ -94,7 +117,7 @@ public class BizDetectionTaskServiceImpl extends ServiceImpl<BizDetectionTaskMap
 
     @Override
     public BizDetectionTask processSyncDetection(MultipartFile file, String model, BigDecimal conf, BigDecimal iou,
-                                                 Integer imgsz, Integer maxDet) throws IOException {
+            Integer imgsz, Integer maxDet) throws IOException {
         String inputPath = fileStorageUtil.saveFile(file);
         String outputPath = generateOutputPath(inputPath);
 
@@ -102,9 +125,12 @@ public class BizDetectionTaskServiceImpl extends ServiceImpl<BizDetectionTaskMap
         BizDetectionTask task = buildBaseTask(model, inputPath, conf, iou, imgsz, maxDet);
 
         try {
+            // 【修改】解析模型路径
+            String realModelPath = resolveModelPath(model);
+
             JsonNode resultNode = pythonInferenceUtil.runInference(
                     inputPath,
-                    model,
+                    realModelPath,
                     outputPath,
                     task.getParamConf(),
                     task.getParamIou(),
@@ -132,7 +158,7 @@ public class BizDetectionTaskServiceImpl extends ServiceImpl<BizDetectionTaskMap
 
     @Override
     public String enqueueTask(MultipartFile file, String model, BigDecimal conf, BigDecimal iou, Integer imgsz,
-                              Integer maxDet) throws IOException {
+            Integer maxDet) throws IOException {
         String inputPath = fileStorageUtil.saveFile(file);
 
         BizDetectionTask task = buildBaseTask(model, inputPath, conf, iou, imgsz, maxDet);
@@ -149,9 +175,13 @@ public class BizDetectionTaskServiceImpl extends ServiceImpl<BizDetectionTaskMap
     public void processTaskAsync(BizDetectionTask task) {
         try {
             String outputPath = generateOutputPath(task.getInputImagePath());
+
+            // 【修改】解析模型路径 (从 task.getModelKey() 获取，而不是 getModelName())
+            String realModelPath = resolveModelPath(task.getModelKey());
+
             JsonNode resultNode = pythonInferenceUtil.runInference(
                     task.getInputImagePath(),
-                    task.getModelName(),
+                    realModelPath,
                     outputPath,
                     task.getParamConf(),
                     task.getParamIou(),
@@ -192,7 +222,7 @@ public class BizDetectionTaskServiceImpl extends ServiceImpl<BizDetectionTaskMap
     @Override
     @Transactional(rollbackFor = Exception.class)
     public String processBatchUpload(MultipartFile[] files, String datasetName, String model, BigDecimal conf,
-                                     BigDecimal iou) throws IOException {
+            BigDecimal iou) throws IOException {
         BizTaskBatch batch = new BizTaskBatch();
         String batchNo = "batch_" + System.currentTimeMillis();
         batch.setBatchNo(batchNo);
