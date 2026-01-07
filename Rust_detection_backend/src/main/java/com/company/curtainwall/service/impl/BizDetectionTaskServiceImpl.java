@@ -1,6 +1,7 @@
 package com.company.curtainwall.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.company.curtainwall.entity.BizDetectionTask;
 import com.company.curtainwall.entity.BizTaskBatch;
@@ -208,18 +209,23 @@ public class BizDetectionTaskServiceImpl extends ServiceImpl<BizDetectionTaskMap
         task.setFinishedAt(LocalDateTime.now());
         this.updateById(task);
 
-        // 批量更新逻辑... (此处省略，保持原样即可)
+        // 批量更新逻辑 - 优化为原子更新防止并发计数丢失
         if (task.getBatchId() != null) {
+            // 1. 原子递增 processed_count
+            UpdateWrapper<BizTaskBatch> updateWrapper = new UpdateWrapper<>();
+            updateWrapper.eq("id", task.getBatchId());
+            updateWrapper.setSql("processed_count = processed_count + 1");
+            batchMapper.update(null, updateWrapper);
+
+            // 2. 检查是否需要更新状态为 done
             BizTaskBatch batch = batchMapper.selectById(task.getBatchId());
-            if (batch != null) {
-                int newProcessedCount = batch.getProcessedCount() + 1;
-                BizTaskBatch updateBatch = new BizTaskBatch();
-                updateBatch.setId(batch.getId());
-                updateBatch.setProcessedCount(newProcessedCount);
-                if (newProcessedCount >= batch.getTotalCount()) {
-                    updateBatch.setStatus("done");
+            if (batch != null && batch.getProcessedCount() >= batch.getTotalCount()) {
+                if (!"done".equals(batch.getStatus())) {
+                    BizTaskBatch statusUpdate = new BizTaskBatch();
+                    statusUpdate.setId(batch.getId());
+                    statusUpdate.setStatus("done");
+                    batchMapper.updateById(statusUpdate);
                 }
-                batchMapper.updateById(updateBatch);
             }
         }
     }
