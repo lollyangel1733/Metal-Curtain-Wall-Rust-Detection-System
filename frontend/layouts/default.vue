@@ -16,8 +16,8 @@
               <div class="user-name">{{ user?.username }}</div>
               <div class="user-role">{{ user?.role || 'guest' }}</div>
             </div>
-            <button class="ghost-btn" :disabled="loading" @click="handleLogout">退出</button>
           </div>
+          <button class="logout-btn" :disabled="loading" @click="handleLogout">退出</button>
         </template>
         <template v-else>
           <div class="muted-note">未登录</div>
@@ -60,8 +60,9 @@ const handleLogout = () => {
   padding-top: 14px;
   border-top: 1px dashed var(--border);
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   gap: 10px;
+  align-items: center;
 }
 .muted-note {
   color: var(--muted);
@@ -75,6 +76,7 @@ const handleLogout = () => {
   border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--card);
+  flex: 1;
 }
 .avatar {
   width: 34px;
@@ -86,23 +88,47 @@ const handleLogout = () => {
   place-items: center;
   font-weight: 700;
   letter-spacing: 0.02em;
+  flex-shrink: 0;
 }
 .user-info {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: 1;
+  min-width: 0;
 }
 .user-name {
   font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .user-role {
   color: var(--muted);
   font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .auth-actions {
   display: flex;
   gap: 8px;
   align-items: center;
+}
+.logout-btn {
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--accent);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.logout-btn:hover {
+  background: var(--accent);
+  color: #fff;
 }
 .ghost-btn {
   padding: 8px 12px;

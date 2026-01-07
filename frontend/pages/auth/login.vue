@@ -6,11 +6,11 @@
       <form class="form" @submit.prevent="handleSubmit">
         <label class="form-field">
           <span class="form-label">用户名</span>
-          <input v-model="form.username" type="text" required placeholder="admin" />
+          <input v-model="form.username" type="text" required placeholder="请输入用户名" />
         </label>
         <label class="form-field">
           <span class="form-label">密码</span>
-          <input v-model="form.password" type="password" required placeholder="admin123" />
+          <input v-model="form.password" type="password" required placeholder="请输入密码" />
         </label>
         <div class="form-actions">
           <button class="btn" type="submit" :disabled="loading">{{ loading ? '登录中...' : '登录' }}</button>
@@ -29,7 +29,7 @@ import { reactive, ref } from 'vue'
 definePageMeta({ layout: 'auth' })
 
 const { login, loading, error, isAuthenticated } = useAuth()
-const form = reactive({ username: 'admin', password: 'admin123' })
+const form = reactive({ username: '', password: '' })
 const message = ref('')
 const router = useRouter()
 
