@@ -34,14 +34,16 @@ datasets_preprocessed/
 datasets_preprocessed_v2/
 datasets_noRust/
 
-# Training outputs (Ultralytics runs) — keep only best.pt so frontend can load
-# Ignore all files under runs, but allow directory traversal for whitelist rules
-runs/**
-!runs/**/
-# Re-include weights folders and best.pt files
-!runs/**/weights/
-!runs/**/weights/best.pt
-
 # Environment variables / secrets
 .env
 *.env
+*.jpg
+*.jpeg
+*.png
+*.bmp
+*.gif
+*.webp
+*.tif
+*.tiff
+
+datasets_segmentation/
