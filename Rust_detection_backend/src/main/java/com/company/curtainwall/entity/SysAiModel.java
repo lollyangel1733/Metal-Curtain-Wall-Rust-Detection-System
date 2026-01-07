@@ -17,9 +17,13 @@ public class SysAiModel {
 
     private String name;
 
+    private String version;
+
     private String filePath;
 
     private Boolean isActive;
+
+    private String description;
 
     private LocalDateTime createdAt;
 }
