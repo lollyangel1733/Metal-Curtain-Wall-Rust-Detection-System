@@ -1,0 +1,23 @@
+server:
+  port: 8000
+
+spring:
+  application:
+    name: rust-detection-backend
+  datasource:
+    url: jdbc:mysql://114.215.252.52:3306/metal_corrosion_db?useUnicode=true&characterEncoding=utf-8&useSSL=false&serverTimezone=Asia/Shanghai
+    username: app_user
+    password: "App@123456"
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  jackson:
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: GMT+8
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl # Print SQL logs
+  global-config:
+    db-config:
+      id-type: auto
+      logic-delete-field: deleted # If logic delete is needed
