@@ -157,6 +157,16 @@
                       <span class="param-value">{{ (task.metrics.area_ratio * 100).toFixed(2) }}%</span>
                     </div>
                   </div>
+                  <div v-if="task.metrics.classification" class="params-list" style="margin-top: 12px; padding-top: 12px; border-top: 2px dashed var(--border, #e0e0e0);">
+                    <div class="param-item classification-item">
+                      <span class="param-label">分类结果</span>
+                      <span class="param-value classification-label">{{ formatClassificationLabel(task.metrics.classification.label) }}</span>
+                    </div>
+                    <div class="param-item">
+                      <span class="param-label">分类置信度</span>
+                      <span class="param-value">{{ (task.metrics.classification.confidence * 100).toFixed(1) }}%</span>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -215,6 +225,16 @@
                     <span class="param-value">{{ (singleDetails.metrics.area_ratio * 100).toFixed(2) }}%</span>
                   </div>
                 </div>
+                <div v-if="singleDetails.metrics.classification" class="params-list" style="margin-top: 12px; padding-top: 12px; border-top: 2px dashed var(--border, #e0e0e0);">
+                  <div class="param-item classification-item">
+                    <span class="param-label">分类结果</span>
+                    <span class="param-value classification-label">{{ formatClassificationLabel(singleDetails.metrics.classification.label) }}</span>
+                  </div>
+                  <div class="param-item">
+                    <span class="param-label">分类置信度</span>
+                    <span class="param-value">{{ (singleDetails.metrics.classification.confidence * 100).toFixed(1) }}%</span>
+                  </div>
+                </div>
               </div>
             </div>
             
@@ -233,6 +253,16 @@
                 <div v-if="singleDetails.metrics.area_ratio !== undefined && singleDetails.metrics.area_ratio !== null" class="param-item">
                   <span class="param-label">面积比例</span>
                   <span class="param-value">{{ (singleDetails.metrics.area_ratio * 100).toFixed(2) }}%</span>
+                </div>
+              </div>
+              <div v-if="singleDetails.metrics.classification" class="params-list" style="margin-top: 12px; padding-top: 12px; border-top: 2px dashed var(--border, #e0e0e0);">
+                <div class="param-item classification-item">
+                  <span class="param-label">分类结果</span>
+                  <span class="param-value classification-label">{{ formatClassificationLabel(singleDetails.metrics.classification.label) }}</span>
+                </div>
+                <div class="param-item">
+                  <span class="param-label">分类置信度</span>
+                  <span class="param-value">{{ (singleDetails.metrics.classification.confidence * 100).toFixed(1) }}%</span>
                 </div>
               </div>
               <div v-if="singleDetails.error_msg" class="info-message" style="margin-top: 16px;">
@@ -579,6 +609,16 @@ const formatDate = (dateStr: string) => {
   } catch {
     return dateStr
   }
+}
+
+const formatClassificationLabel = (label: string) => {
+  const labelMap: Record<string, string> = {
+    'light': '轻度锈蚀',
+    'moderate': '中度锈蚀',
+    'severe': '重度锈蚀',
+    'none': '无锈蚀'
+  }
+  return labelMap[label] || label
 }
 
 const getFilename = (path: string) => {
@@ -1035,6 +1075,22 @@ const getImageUrl = (path: string) => {
   font-size: 14px;
   font-weight: 600;
   color: var(--accent, #1976d2);
+}
+
+.classification-item {
+  background: linear-gradient(to right, rgba(25, 118, 210, 0.05), rgba(25, 118, 210, 0.02));
+  padding: 10px 8px !important;
+  border-radius: 4px;
+  border: 1px solid rgba(25, 118, 210, 0.2) !important;
+}
+
+.classification-label {
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--accent, #1976d2);
+  padding: 4px 8px;
+  background: rgba(25, 118, 210, 0.1);
+  border-radius: 4px;
 }
 
 .single-info {

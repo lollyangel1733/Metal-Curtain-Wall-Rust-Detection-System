@@ -107,6 +107,14 @@
           <div class="placeholder-box">面积比例: {{ formatRatio(metrics.area_ratio) }}</div>
           <div class="placeholder-box">平均置信度: {{ formatConf(metrics.avg_conf) }}</div>
         </div>
+        <div v-if="metrics.classification" class="metrics-row">
+          <div class="placeholder-box classification-result">
+            分类结果: {{ formatClassificationLabel(metrics.classification.label) }}
+          </div>
+          <div class="placeholder-box classification-conf">
+            分类置信度: {{ formatConf(metrics.classification.confidence) }}
+          </div>
+        </div>
         <div class="metrics-row">
           <div class="placeholder-box">模型: {{ lastParams.model }}</div>
           <div class="placeholder-box">置信度/IOU: {{ lastParams.conf }} / {{ lastParams.iou }}</div>
@@ -213,7 +221,16 @@ const selectThumb = (item: typeof gallery.value[number]) => {
 }
 
 const formatRatio = (v?: number) => (typeof v === 'number' ? `${(v * 100).toFixed(2)}%` : '-')
-const formatConf = (v?: number) => (typeof v === 'number' ? v.toFixed(3) : '-')
+const formatConf = (v?: number) => (typeof v === 'number' ? `${(v * 100).toFixed(1)}%` : '-')
+const formatClassificationLabel = (label: string) => {
+  const labelMap: Record<string, string> = {
+    'light': '轻度锈蚀',
+    'moderate': '中度锈蚀',
+    'severe': '重度锈蚀',
+    'none': '无锈蚀'
+  }
+  return labelMap[label] || label
+}
 </script>
 
 <style scoped>
@@ -342,6 +359,16 @@ const formatConf = (v?: number) => (typeof v === 'number' ? v.toFixed(3) : '-')
   grid-template-columns: repeat(3, minmax(160px, 1fr));
   gap: 10px;
   margin-top: 12px;
+}
+.classification-result {
+  background: linear-gradient(135deg, rgba(25, 118, 210, 0.1), rgba(25, 118, 210, 0.05));
+  border: 2px solid rgba(25, 118, 210, 0.3);
+  font-weight: 600;
+}
+.classification-conf {
+  background: linear-gradient(135deg, rgba(76, 175, 80, 0.1), rgba(76, 175, 80, 0.05));
+  border: 2px solid rgba(76, 175, 80, 0.3);
+  font-weight: 600;
 }
 .param-grid {
   display: grid;

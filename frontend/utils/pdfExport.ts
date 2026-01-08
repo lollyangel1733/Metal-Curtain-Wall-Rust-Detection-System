@@ -240,6 +240,7 @@ export async function generatePDFReport(items: ReportItem[], chartImages?: { pie
       const areaRatio = item.metrics?.area_ratio ?? 0
       const countVal = item.metrics?.count ?? 0
       const avgConf = item.metrics?.avg_conf ?? 0
+      const classification = item.metrics?.classification
       const confThresh = item.params.conf
       const iouThresh = item.params.iou
       const modelName = item.params.model || 'N/A'
@@ -311,7 +312,44 @@ export async function generatePDFReport(items: ReportItem[], chartImages?: { pie
         pdf.text(paramsLines[c], x + 2, paramsY + 10)
       }
 
-      y = paramsY + paramsRowHeight + 12 // 下一项的间距
+      // 如果有分类结果，添加分类信息行（放在最下面，带颜色）
+      let finalY = paramsY + paramsRowHeight
+      if (classification && classification.label) {
+        const classHeader = hasCJK ? '分类' : 'Classification'
+        const classLabel = classification.label
+        const classConf = `${(classification.confidence * 100).toFixed(1)}%`
+        const classRowHeight = baseRow
+        
+        // 第一列：浅蓝色背景，深蓝色文字
+        pdf.setFillColor(173, 216, 230) // 浅蓝色背景
+        pdf.setDrawColor(180)
+        pdf.rect(tableX, finalY, colWidth, classRowHeight, 'FD')
+        pdf.setTextColor(0, 51, 102) // 深蓝色文字
+        if (!hasCJK) pdf.setFont('helvetica', 'bold')
+        else pdf.setFont('NotoSansSC', 'normal')
+        pdf.text(classHeader, tableX + 2, finalY + 5)
+        if (!hasCJK) pdf.setFont('helvetica', 'normal')
+        else pdf.setFont('NotoSansSC', 'normal')
+        
+        // 第二列：深蓝色背景，浅蓝色文字
+        pdf.setFillColor(0, 51, 102) // 深蓝色背景
+        pdf.rect(tableX + colWidth, finalY, colWidth, classRowHeight, 'FD')
+        pdf.setTextColor(173, 216, 230) // 浅蓝色文字
+        pdf.text(classLabel, tableX + colWidth + 2, finalY + 5)
+        
+        // 第三列：深蓝色背景，浅蓝色文字
+        pdf.setFillColor(0, 51, 102) // 深蓝色背景
+        pdf.rect(tableX + colWidth * 2, finalY, colWidth, classRowHeight, 'FD')
+        pdf.setTextColor(173, 216, 230) // 浅蓝色文字
+        pdf.text(classConf, tableX + colWidth * 2 + 2, finalY + 5)
+        
+        // 恢复默认文字颜色
+        pdf.setTextColor(0, 0, 0) // 黑色
+        
+        finalY += classRowHeight
+      }
+
+      y = finalY + 12 // 下一项的间距
     }
 
     y += 4 // 批次之间留白

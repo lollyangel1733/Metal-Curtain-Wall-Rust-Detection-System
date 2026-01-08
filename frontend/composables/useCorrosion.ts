@@ -45,6 +45,10 @@ interface DetectionMetrics {
   count?: number
   area_ratio?: number
   avg_conf?: number
+  classification?: {
+    label: string
+    confidence: number
+  }
 }
 
 interface DetectParams {
@@ -209,6 +213,13 @@ export function useCorrosion() {
       count: m['检测数量'] ?? m.count ?? m.box_count ?? 0,
       area_ratio: m['面积比例'] ?? m.area_ratio ?? 0,
       avg_conf: m['平均置信度'] ?? m.avg_conf ?? m.max_conf ?? 0
+    }
+    // 如果有分类结果，添加到 metrics
+    if (m.classification && m.classification.label && typeof m.classification.confidence === 'number') {
+      met.classification = {
+        label: m.classification.label,
+        confidence: m.classification.confidence
+      }
     }
     metrics.value = met
     const p: DetectParams = {
