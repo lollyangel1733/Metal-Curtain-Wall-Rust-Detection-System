@@ -322,18 +322,46 @@ export async function generatePDFReport(items: ReportItem[], chartImages?: { pie
 
 async function getImageData(url: string): Promise<string | null> {
   if (!url) return null
+  
+  // 如果已经是 base64 data URI，直接返回
   if (url.startsWith('data:image')) return url
 
   try {
-    const res = await fetch(url)
+    let fetchUrl = url
+    
+    // 如果是后端服务器路径（/images/...），通过 Nuxt API 代理访问避免 CORS
+    if (url.startsWith('/images/') || url.startsWith('images/')) {
+      // 使用相对路径，会自动使用当前域名（localhost:3000）
+      // Nuxt 会将请求代理到后端
+      fetchUrl = `/api/proxy-image?path=${encodeURIComponent(url)}`
+    } 
+    // 如果是绝对路径（http://127.0.0.1:8000/images/...），也通过代理
+    else if (url.includes('/images/') && (url.startsWith('http://127.0.0.1') || url.startsWith('http://localhost'))) {
+      const pathMatch = url.match(/\/images\/.+/)
+      if (pathMatch) {
+        fetchUrl = `/api/proxy-image?path=${encodeURIComponent(pathMatch[0])}`
+      }
+    }
+    // blob: URL 和其他 http(s): URL 直接访问
+    
+    const res = await fetch(fetchUrl)
+    if (!res.ok) {
+      console.error(`Failed to fetch image: ${res.status} ${res.statusText}`, fetchUrl)
+      return null
+    }
+    
     const blob = await res.blob()
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const reader = new FileReader()
       reader.onloadend = () => resolve(reader.result as string)
+      reader.onerror = () => {
+        console.error('FileReader error', fetchUrl)
+        reject(null)
+      }
       reader.readAsDataURL(blob)
     })
   } catch (e) {
-    console.error('Failed to load image', url)
+    console.error('Failed to load image', url, e)
     return null
   }
 }

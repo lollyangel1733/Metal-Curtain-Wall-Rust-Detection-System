@@ -25,9 +25,9 @@
               </label>
               <div class="progress-text">{{ progressText }}</div>
               <div class="action-row">
-                <button class="btn" :disabled="busy || !files.length" @click="startDetect">同步检测</button>
-                <button class="btn secondary" :disabled="busy || !files.length" @click="startQueue">队列检测</button>
-                <button class="ghost-btn" @click="goTasks">任务队列</button>
+                <button class="btn" :disabled="busy || !files.length" @click="startDetect">逐张检测</button>
+                <button class="btn secondary" :disabled="busy || !files.length" @click="startQueue">合并检测</button>
+                <button class="ghost-btn" @click="goHistory">历史记录</button>
                 <button class="ghost-btn" @click="goLogs">日志</button>
                 <span v-if="busy" class="muted">处理中...</span>
               </div>
@@ -82,7 +82,7 @@
           </div>
           <div class="link-row">
             <button type="button" class="ghost-btn" @click="handleExport" :disabled="!visibleGallery.length">导出报告</button>
-            <button type="button" class="ghost-btn" @click="goTasks">任务队列</button>
+            <button type="button" class="ghost-btn" @click="goHistory">历史记录</button>
             <button type="button" class="ghost-btn" @click="goLogs">日志</button>
           </div>
         </div>
@@ -166,7 +166,7 @@ const {
 } = useCorrosion()
 
 const router = useRouter()
-const goTasks = () => router.push('/corrosion/tasks')
+const goHistory = () => router.push('/corrosion/history')
 const goLogs = () => router.push('/corrosion/logs')
 
 const handleExport = async () => {

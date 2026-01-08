@@ -7,7 +7,7 @@
       </div>
       <div class="link-row">
         <NuxtLink class="text-link" :to="{ path: '/corrosion', query: { view: 'detect' } }">返回检测</NuxtLink>
-        <NuxtLink class="text-link" to="/corrosion/tasks">查看任务队列</NuxtLink>
+        <NuxtLink class="text-link" to="/corrosion/history">查看历史</NuxtLink>
       </div>
     </div>
 

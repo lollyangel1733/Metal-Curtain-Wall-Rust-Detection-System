@@ -5,7 +5,7 @@
 import { ref } from 'vue'
 
 // 获取认证 token 的辅助函数
-const getAuthHeaders = () => {
+const getAuthHeaders = (): Record<string, string> => {
   if (process.client) {
     // 在客户端，从 document.cookie 读取
     const cookies = document.cookie.split(';').reduce((acc, cookie) => {
@@ -67,6 +67,57 @@ interface TaskItem {
   batchOrder?: number
 }
 
+interface HistoryBatchItem {
+  type: 'batch'
+  batch_no: string
+  name: string
+  status: string
+  total_count: number
+  processed_count: number
+  created_at: string
+  thumbnail_urls?: string[]
+}
+
+interface HistorySingleItem {
+  type: 'single'
+  job_id: string
+  status: string
+  model: string
+  created_at: string
+  result_preview?: DetectionMetrics
+  input_image?: string
+  output_image?: string
+  metrics?: DetectionMetrics
+  error_msg?: string
+}
+
+type HistoryItem = HistoryBatchItem | HistorySingleItem
+
+interface HistoryListResponse {
+  page: number
+  total: number
+  list: HistoryItem[]
+}
+
+interface BatchDetailsTask {
+  job_id: string
+  input_image: string
+  output_image?: string
+  status: string
+  metrics?: DetectionMetrics
+  error_msg?: string
+}
+
+interface BatchDetailsResponse {
+  batch_info: {
+    batch_no: string
+    name: string
+    progress: string
+    status: string
+  }
+  tasks: BatchDetailsTask[]
+}
+
 export function useCorrosion() {
   // 使用 useState 在页面之间共享状态（任务、日志、画廊、进度）
   const models = ref<ModelItem[]>([])
@@ -83,6 +134,17 @@ export function useCorrosion() {
   const lastParams = useState<DetectParams>('corrosion-last-params', () => ({ ...params.value }))
   const batchSeq = useState<number>('corrosion-batch-seq', () => 0)
   const currentBatchId = useState<string>('corrosion-current-batch', () => '')
+  
+  // 历史记录相关状态
+  const historyList = useState<HistoryItem[]>('corrosion-history-list', () => [])
+  const historyPage = useState<number>('corrosion-history-page', () => 1)
+  const historyTotal = useState<number>('corrosion-history-total', () => 0)
+  const historyLoading = ref(false)
+  const historyType = useState<'single' | 'batch' | 'all'>('corrosion-history-type', () => 'all')
+  
+  // 批次详情相关状态
+  const batchDetails = useState<BatchDetailsResponse | null>('corrosion-batch-details', () => null)
+  const batchDetailsLoading = ref(false)
 
   const pushLog = (msg: string) => {
     const line = `${new Date().toLocaleTimeString()} - ${msg}`
@@ -429,6 +491,71 @@ export function useCorrosion() {
     }
   }
 
+  const fetchHistory = async (page: number = 1, limit: number = 10, type: 'single' | 'batch' | 'all' = 'all') => {
+    historyLoading.value = true
+    try {
+      const res = await $fetch<any>('/api/corrosion/history', {
+        method: 'GET',
+        params: { page, limit, type },
+        headers: getAuthHeaders(),
+        credentials: 'include'
+      })
+
+      if (res?.success && res?.data) {
+        historyList.value = res.data.list || []
+        historyPage.value = res.data.page || page
+        historyTotal.value = res.data.total || 0
+        historyType.value = type
+        pushLog(`历史记录加载成功: 第 ${page} 页，共 ${res.data.total} 条`)
+      } else {
+        console.error('获取历史记录失败', res)
+        pushLog('历史记录加载失败')
+      }
+    } catch (error: any) {
+      console.error('获取历史记录异常', error)
+      const errorMsg = error?.data?.message || error?.message || '请求异常'
+      
+      if (error?.statusCode === 401) {
+        pushLog('认证失败: 请重新登录')
+      } else {
+        pushLog(`历史记录请求异常: ${errorMsg}`)
+      }
+    } finally {
+      historyLoading.value = false
+    }
+  }
+
+  const fetchBatchDetails = async (batchNo: string, statusFilter?: string) => {
+    batchDetailsLoading.value = true
+    try {
+      const res = await $fetch<any>(`/api/corrosion/history/batches/${batchNo}`, {
+        method: 'GET',
+        params: statusFilter ? { status: statusFilter } : {},
+        headers: getAuthHeaders(),
+        credentials: 'include'
+      })
+
+      if (res?.success && res?.data) {
+        batchDetails.value = res.data
+        pushLog(`批次详情加载成功: ${batchNo}`)
+      } else {
+        console.error('获取批次详情失败', res)
+        pushLog('批次详情加载失败')
+      }
+    } catch (error: any) {
+      console.error('获取批次详情异常', error)
+      const errorMsg = error?.data?.message || error?.message || '请求异常'
+      
+      if (error?.statusCode === 401) {
+        pushLog('认证失败: 请重新登录')
+      } else {
+        pushLog(`批次详情请求异常: ${errorMsg}`)
+      }
+    } finally {
+      batchDetailsLoading.value = false
+    }
+  }
+
   return {
     models,
     files,
@@ -443,9 +570,20 @@ export function useCorrosion() {
     tasks,
     logs,
     currentBatchId,
+    // 历史记录相关
+    historyList,
+    historyPage,
+    historyTotal,
+    historyLoading,
+    historyType,
+    batchDetails,
+    batchDetailsLoading,
+    // 方法
     fetchModels,
     setFiles,
     startDetect,
-    startQueue
+    startQueue,
+    fetchHistory,
+    fetchBatchDetails
   }
 }
