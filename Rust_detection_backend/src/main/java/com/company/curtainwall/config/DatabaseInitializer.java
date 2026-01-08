@@ -181,8 +181,7 @@ public class DatabaseInitializer implements CommandLineRunner {
                     "DeepLab v3+",
                     "v1.0",
                     "../runs/deeplab_train/best.pth",
-                    false, // .pth usually implies PyTorch raw, might need different inference logic, set
-                           // false for safety or true if supported
+                    true, // Enabled support for DeepLab
                     "DeepLab语义分割模型，用于高精度锈蚀区域分割。");
 
             // Classification / Regression
@@ -202,8 +201,11 @@ public class DatabaseInitializer implements CommandLineRunner {
     }
 
     private void addModelIfMissing(String key, String name, String version, String path, boolean active, String desc) {
-        if (sysAiModelService.getOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SysAiModel>()
-                .eq(SysAiModel::getModelKey, key)) == null) {
+        SysAiModel existing = sysAiModelService
+                .getOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SysAiModel>()
+                        .eq(SysAiModel::getModelKey, key));
+
+        if (existing == null) {
             SysAiModel model = new SysAiModel();
             model.setModelKey(key);
             model.setName(name);
@@ -215,6 +217,12 @@ public class DatabaseInitializer implements CommandLineRunner {
             sysAiModelService.save(model);
             log.info("Added model: {}", name);
         } else {
+            // Auto-update active status if changed in code
+            if (existing.getIsActive() != active) {
+                existing.setIsActive(active);
+                sysAiModelService.updateById(existing);
+                log.info("Updated model active status: {} -> {}", name, active);
+            }
             log.info("Model already exists: {}", name);
         }
     }

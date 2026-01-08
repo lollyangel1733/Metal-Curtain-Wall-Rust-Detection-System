@@ -198,7 +198,9 @@ def run_inference(image_path, model_path, output_path, conf, iou, imgsz, max_det
             
             if not os.path.exists(seg_model_path):
                 print(f"Warning: Segmentation model not found at {seg_model_path}, using classification plot", file=sys.stderr)
-                annotated_bgr = res.plot()
+                # res.plot() returns RGB because input was RGB
+                annotated_rgb = res.plot()
+                annotated_bgr = cv2.cvtColor(annotated_rgb, cv2.COLOR_RGB2BGR)
                 # Dummy stats
                 stats["count"] = 0
                 stats["area_ratio"] = 0.0
@@ -215,7 +217,10 @@ def run_inference(image_path, model_path, output_path, conf, iou, imgsz, max_det
                 )
                 seg_res = seg_results[0]
                 
-                annotated_bgr = seg_res.plot()
+                # seg_res.plot() returns RGB because input was RGB
+                annotated_rgb = seg_res.plot()
+                annotated_bgr = cv2.cvtColor(annotated_rgb, cv2.COLOR_RGB2BGR)
+                
                 count, area, avg = _compute_yolo_stats(seg_res, (h, w))
                 stats["count"] = count
                 stats["area_ratio"] = area
@@ -229,13 +234,10 @@ def run_inference(image_path, model_path, output_path, conf, iou, imgsz, max_det
 
         else:
             # === Detection/Segmentation Logic ===
-            annotated_bgr = (
-                res.plot()
-            )  # plot() returns BGR numpy array by default in recent versions, check version
-            # If output is RGB, convert to BGR. Ultralytics plot usually returns BGR for cv2 compatibility.
-            # But to be safe:
-            # annotated_bgr = cv2.cvtColor(res.plot(), cv2.COLOR_RGB2BGR)
-            # Actually res.plot() returns a BGR numpy array suitable for cv2.imshow
+            # res.plot() returns the image in the same channel format as input source (RGB in our case)
+            annotated_rgb = res.plot()
+            # Convert RGB back to BGR for cv2.imwrite
+            annotated_bgr = cv2.cvtColor(annotated_rgb, cv2.COLOR_RGB2BGR)
 
             count, area, avg = _compute_yolo_stats(res, (h, w))
             stats["count"] = count
