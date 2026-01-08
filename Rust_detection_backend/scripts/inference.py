@@ -179,18 +179,68 @@ def run_inference(image_path, model_path, output_path, conf, iou, imgsz, max_det
             verbose=False,
         )
         res = results[0]
-        annotated_bgr = (
-            res.plot()
-        )  # plot() returns BGR numpy array by default in recent versions, check version
-        # If output is RGB, convert to BGR. Ultralytics plot usually returns BGR for cv2 compatibility.
-        # But to be safe:
-        # annotated_bgr = cv2.cvtColor(res.plot(), cv2.COLOR_RGB2BGR)
-        # Actually res.plot() returns a BGR numpy array suitable for cv2.imshow
 
-        count, area, avg = _compute_yolo_stats(res, (h, w))
-        stats["count"] = count
-        stats["area_ratio"] = area
-        stats["avg_conf"] = avg
+        # Check if classification result
+        if hasattr(res, "probs") and res.probs is not None:
+            # === Classification Logic ===
+            # 1. Extract Classification Info
+            class_names = model.names
+            top1_index = int(res.probs.top1)
+            top1_name = class_names[top1_index]
+            top1_conf = float(res.probs.top1conf.item())
+
+            # 2. Run Segmentation (rust_seg_v2) for visual result
+            seg_model_path = os.path.join(os.getcwd(), "runs", "rust_seg_v2", "weights", "best.pt")
+            if not os.path.exists(seg_model_path):
+                # Fallback: try relative to script if cwd is wrong
+                script_dir = os.path.dirname(os.path.abspath(__file__))
+                seg_model_path = os.path.join(script_dir, "..", "runs", "rust_seg_v2", "weights", "best.pt")
+            
+            if not os.path.exists(seg_model_path):
+                print(f"Warning: Segmentation model not found at {seg_model_path}, using classification plot", file=sys.stderr)
+                annotated_bgr = res.plot()
+                # Dummy stats
+                stats["count"] = 0
+                stats["area_ratio"] = 0.0
+                stats["avg_conf"] = top1_conf
+            else:
+                seg_model = YOLO(seg_model_path)
+                seg_results = seg_model.predict(
+                    source=img_rgb,
+                    conf=conf,
+                    iou=iou,
+                    imgsz=imgsz,
+                    max_det=max_det,
+                    verbose=False
+                )
+                seg_res = seg_results[0]
+                
+                annotated_bgr = seg_res.plot()
+                count, area, avg = _compute_yolo_stats(seg_res, (h, w))
+                stats["count"] = count
+                stats["area_ratio"] = area
+                stats["avg_conf"] = avg
+
+            # Add classification info to stats
+            stats["classification"] = {
+                "label": top1_name,
+                "confidence": top1_conf
+            }
+
+        else:
+            # === Detection/Segmentation Logic ===
+            annotated_bgr = (
+                res.plot()
+            )  # plot() returns BGR numpy array by default in recent versions, check version
+            # If output is RGB, convert to BGR. Ultralytics plot usually returns BGR for cv2 compatibility.
+            # But to be safe:
+            # annotated_bgr = cv2.cvtColor(res.plot(), cv2.COLOR_RGB2BGR)
+            # Actually res.plot() returns a BGR numpy array suitable for cv2.imshow
+
+            count, area, avg = _compute_yolo_stats(res, (h, w))
+            stats["count"] = count
+            stats["area_ratio"] = area
+            stats["avg_conf"] = avg
 
     # 4. 保存结果图
     cv2.imwrite(output_path, annotated_bgr)
