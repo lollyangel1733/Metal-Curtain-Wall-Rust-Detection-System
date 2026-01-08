@@ -2,6 +2,29 @@
 
 本项目是一个基于深度学习的金属幕墙锈蚀检测系统，包含前端可视化界面、后端业务逻辑服务以及多种深度学习模型推理脚本。
 
+## 技术栈
+
+### 前端 (Frontend)
+
+- **框架**: Nuxt 3 + Vue 3
+- **语言**: TypeScript
+- **可视化**: Chart.js
+- **工具**: html2canvas, jspdf
+
+### 后端 (Backend)
+
+- **核心框架**: Spring Boot 3.2
+- **语言**: Java 21
+- **持久层**: MyBatis Plus
+- **数据库**: MySQL
+- **安全**: Spring Security + JWT
+
+### 算法与模型 (AI & Model)
+
+- **深度学习**: PyTorch, Ultralytics (YOLOv11)
+- **计算机视觉**: OpenCV, DeepLab v3+
+- **环境**: Python 3.8+
+
 ## 目录结构说明
 
 ```text
