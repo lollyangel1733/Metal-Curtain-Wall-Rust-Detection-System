@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/benchmarks")
+@RequestMapping("/corrosion/benchmarks")
 @RequiredArgsConstructor
 public class BenchmarkController {
 

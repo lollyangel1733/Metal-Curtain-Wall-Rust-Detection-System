@@ -14,7 +14,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 @RestController
-@RequestMapping("/models")
+@RequestMapping("/corrosion/models")
 @RequiredArgsConstructor
 public class ModelController {
 

@@ -17,7 +17,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 @RestController
-@RequestMapping("/history")
+@RequestMapping("/corrosion/history")
 public class HistoryController {
 
     @Autowired
@@ -134,7 +134,7 @@ public class HistoryController {
     /**
      * 6.2 获取批次详情
      */
-    @GetMapping("/batches/{batchNo}")
+    @GetMapping("/corrosion/batches/{batchNo}")
     public ApiResponse<?> getBatchDetails(
             @PathVariable String batchNo,
             @RequestParam(required = false) String status) {
