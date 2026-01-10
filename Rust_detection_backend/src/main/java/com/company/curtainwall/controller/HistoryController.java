@@ -7,7 +7,7 @@ import com.company.curtainwall.entity.BizTaskBatch;
 import com.company.curtainwall.service.BizDetectionTaskService;
 import com.company.curtainwall.service.BizTaskBatchService;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.security.core.context.SecurityContextHolder; // 【新增导入】
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.ArrayList;
@@ -17,7 +17,9 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 @RestController
-@RequestMapping("/corrosion/history")
+// 【关键修改1】类路径改为公共父路径 /corrosion
+// 这样我们才能在方法里灵活定义后面是接 /history 还是直接接 /batch
+@RequestMapping("/corrosion")
 public class HistoryController {
 
     @Autowired
@@ -26,12 +28,8 @@ public class HistoryController {
     @Autowired
     private BizTaskBatchService batchService;
 
-    // =========================================================
-    // 【新增】获取当前登录用户ID (与 Service 层逻辑一致)
-    // =========================================================
     private Long getCurrentUserId() {
         try {
-            // 方案 B：直接从 Authentication Details 中获取
             Object details = SecurityContextHolder.getContext().getAuthentication().getDetails();
             if (details instanceof Long) {
                 return (Long) details;
@@ -44,23 +42,25 @@ public class HistoryController {
 
     /**
      * 6.1 获取检测历史列表
+     * 这里的路径拼接为: /corrosion + /history = /corrosion/history
+     * (保持原有功能路径不变)
      */
-    @GetMapping
+    // 【关键修改2】明确指定 /history
+    @GetMapping("/history")
     public ApiResponse<?> getHistoryList(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int limit,
             @RequestParam(defaultValue = "all") String type) {
 
-        Long userId = getCurrentUserId(); // 【修改】动态获取
+        Long userId = getCurrentUserId();
 
         Map<String, Object> responseData = new HashMap<>();
         responseData.put("page", page);
         List<Map<String, Object>> allRecords = new ArrayList<>();
 
-        // 1. 如果需要批次记录 (type=batch 或 all)
         if ("batch".equals(type) || "all".equals(type)) {
             List<BizTaskBatch> batches = batchService.lambdaQuery()
-                    .eq(BizTaskBatch::getUserId, userId) // 【修改】使用动态ID
+                    .eq(BizTaskBatch::getUserId, userId)
                     .orderByDesc(BizTaskBatch::getCreatedAt)
                     .list();
 
@@ -87,10 +87,9 @@ public class HistoryController {
             }
         }
 
-        // 2. 如果需要单次记录 (type=single 或 all)
         if ("single".equals(type) || "all".equals(type)) {
             List<BizDetectionTask> tasks = taskService.lambdaQuery()
-                    .eq(BizDetectionTask::getUserId, userId) // 【修改】使用动态ID
+                    .eq(BizDetectionTask::getUserId, userId)
                     .isNull(BizDetectionTask::getBatchId)
                     .orderByDesc(BizDetectionTask::getCreatedAt)
                     .list();
@@ -109,7 +108,6 @@ public class HistoryController {
             }
         }
 
-        // 3. 内存排序 + 分页
         allRecords.sort((o1, o2) -> {
             String t1 = o1.get("created_at").toString();
             String t2 = o2.get("created_at").toString();
@@ -133,25 +131,29 @@ public class HistoryController {
 
     /**
      * 6.2 获取批次详情
+     * 【关键修改3】同时兼容两种路径格式！
+     * 格式1 (你报错的那个): /corrosion/history/batches/{batchNo}
+     * 格式2 (你提到的另一个): /corrosion/batch/{batchNo}
      */
-    @GetMapping("/corrosion/batches/{batchNo}")
+    @GetMapping({
+            "/batch/{batchNo}",           // 对应 /corrosion/batch/...
+            "/history/batches/{batchNo}"  // 对应 /corrosion/history/batches/...
+    })
     public ApiResponse<?> getBatchDetails(
             @PathVariable String batchNo,
             @RequestParam(required = false) String status) {
 
-        Long userId = getCurrentUserId(); // 【修改】动态获取
+        Long userId = getCurrentUserId();
 
-        // 1. 查询批次信息
         BizTaskBatch batch = batchService.lambdaQuery()
                 .eq(BizTaskBatch::getBatchNo, batchNo)
-                .eq(BizTaskBatch::getUserId, userId) // 【修改】安全校验
+                .eq(BizTaskBatch::getUserId, userId)
                 .one();
 
         if (batch == null) {
             return ApiResponse.error("未找到指定批次");
         }
 
-        // 2. 查询该批次下的所有子任务
         QueryWrapper<BizDetectionTask> taskQuery = new QueryWrapper<>();
         taskQuery.eq("batch_id", batch.getId());
 
@@ -161,7 +163,6 @@ public class HistoryController {
 
         List<BizDetectionTask> taskList = taskService.list(taskQuery);
 
-        // 3. 组装响应数据
         Map<String, Object> batchInfo = new HashMap<>();
         batchInfo.put("batch_no", batch.getBatchNo());
         batchInfo.put("name", batch.getName());
