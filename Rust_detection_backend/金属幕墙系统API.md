@@ -190,7 +190,24 @@
 {
   "success": true,
   "image_base64": "base64,...",
-  "metrics": { ... },
+  "metrics": {
+    "count": 5,
+    "area_ratio": 0.032,
+    "avg_conf": 0.85,
+    "classification": { "label": "moderate", "confidence": 0.92 },
+    "rust_analysis": {
+      "corrosion_count": 3,
+      "stain_count": 2,
+      "corrosion_area_ratio": 0.021,
+      "stain_area_ratio": 0.011,
+      "weighted_area_ratio": 0.045,
+      "safety_score": 72,
+      "aesthetic_score": 68,
+      "severity_distribution": { "light": 1, "moderate": 3, "severe": 1 },
+      "estimated_repair_cost_per_m2": { "min": 480, "max": 1400, "unit": "CNY" },
+      "estimated_repair_days": { "min": 5, "max": 10 }
+    }
+  },
   "params": {
     "model": "yolo11n.pt",
     "conf": 0.25,
@@ -200,6 +217,21 @@
   }
 }
 ```
+
+> **`rust_analysis` 字段说明（新增）**
+>
+> | 字段 | 类型 | 描述 |
+> |------|------|------|
+> | `corrosion_count` | int | 锈蚀（影响结构安全）区域数量 |
+> | `stain_count` | int | 锈斑（影响美观）区域数量 |
+> | `corrosion_area_ratio` | float | 锈蚀区域面积占比 (0-1) |
+> | `stain_area_ratio` | float | 锈斑区域面积占比 (0-1) |
+> | `weighted_area_ratio` | float | 加权面积占比（轻度×1.0, 中度×2.0, 重度×3.0）|
+> | `safety_score` | int | 安全评分 (0-100, 越高越安全) |
+> | `aesthetic_score` | int | 美观评分 (0-100, 越高越美观) |
+> | `severity_distribution` | object | 严重程度分布 `{light, moderate, severe}` |
+> | `estimated_repair_cost_per_m2` | object | 预估维修成本 `{min, max, unit}` (CNY/m²) |
+> | `estimated_repair_days` | object | 预估维修工期 `{min, max}` (天/100m²) |
 
 ### 4.2 提交异步任务 (Enqueue Job)
 

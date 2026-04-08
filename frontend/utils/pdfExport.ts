@@ -349,6 +349,114 @@ export async function generatePDFReport(items: ReportItem[], chartImages?: { pie
         finalY += classRowHeight
       }
 
+      // 工程评估区块（rust_analysis）
+      const rustAnalysis = item.metrics?.rust_analysis
+      if (rustAnalysis) {
+        // 检查是否需要换页
+        if (finalY > pageHeight - 60) {
+          pdf.addPage()
+          finalY = margin
+        }
+
+        finalY += 4
+        pdf.setDrawColor(180)
+        pdf.setFontSize(10)
+        if (!hasCJK) pdf.setFont('helvetica', 'bold')
+        else pdf.setFont('NotoSansSC', 'normal')
+        const engTitle = hasCJK ? '工程评估' : 'Engineering Assessment'
+        pdf.text(engTitle, tableX, finalY + 5)
+        if (!hasCJK) pdf.setFont('helvetica', 'normal')
+        else pdf.setFont('NotoSansSC', 'normal')
+        finalY += 8
+
+        pdf.setFontSize(9)
+
+        // 安全评分 & 美观评分行
+        const halfCol = tableWidth / 2
+        const scoreRowH = baseRow
+        const safetyLabel = hasCJK ? '安全评分' : 'Safety Score'
+        const aestheticLabel = hasCJK ? '美观评分' : 'Aesthetic Score'
+
+        // 安全评分 - 颜色编码
+        const safetyScore = rustAnalysis.safety_score
+        if (safetyScore >= 80) pdf.setFillColor(200, 240, 200)
+        else if (safetyScore >= 60) pdf.setFillColor(255, 240, 200)
+        else pdf.setFillColor(255, 210, 210)
+        pdf.rect(tableX, finalY, halfCol, scoreRowH, 'FD')
+        pdf.setTextColor(0, 0, 0)
+        pdf.text(`${safetyLabel}: ${safetyScore}`, tableX + 2, finalY + 5)
+
+        // 美观评分 - 颜色编码
+        const aestheticScore = rustAnalysis.aesthetic_score
+        if (aestheticScore >= 80) pdf.setFillColor(200, 240, 200)
+        else if (aestheticScore >= 60) pdf.setFillColor(255, 240, 200)
+        else pdf.setFillColor(255, 210, 210)
+        pdf.rect(tableX + halfCol, finalY, halfCol, scoreRowH, 'FD')
+        pdf.text(`${aestheticLabel}: ${aestheticScore}`, tableX + halfCol + 2, finalY + 5)
+        pdf.setTextColor(0, 0, 0)
+        finalY += scoreRowH
+
+        // 锈蚀类型 & 严重程度行
+        const typeRowH = baseRow
+        const corrosionLabel = hasCJK
+          ? `锈蚀: ${rustAnalysis.corrosion_count}处 (${(rustAnalysis.corrosion_area_ratio * 100).toFixed(2)}%)`
+          : `Corrosion: ${rustAnalysis.corrosion_count} (${(rustAnalysis.corrosion_area_ratio * 100).toFixed(2)}%)`
+        const stainLabel = hasCJK
+          ? `锈斑: ${rustAnalysis.stain_count}处 (${(rustAnalysis.stain_area_ratio * 100).toFixed(2)}%)`
+          : `Stain: ${rustAnalysis.stain_count} (${(rustAnalysis.stain_area_ratio * 100).toFixed(2)}%)`
+
+        pdf.setFillColor(255, 245, 245)
+        pdf.rect(tableX, finalY, halfCol, typeRowH, 'FD')
+        pdf.text(corrosionLabel, tableX + 2, finalY + 5)
+
+        pdf.setFillColor(255, 250, 240)
+        pdf.rect(tableX + halfCol, finalY, halfCol, typeRowH, 'FD')
+        pdf.text(stainLabel, tableX + halfCol + 2, finalY + 5)
+        finalY += typeRowH
+
+        // 严重程度分布行
+        const sevDist = rustAnalysis.severity_distribution
+        const thirdCol = tableWidth / 3
+        const sevRowH = baseRow
+        const lightLabel = hasCJK ? `轻度: ${sevDist.light}` : `Light: ${sevDist.light}`
+        const modLabel = hasCJK ? `中度: ${sevDist.moderate}` : `Moderate: ${sevDist.moderate}`
+        const sevLabel = hasCJK ? `重度: ${sevDist.severe}` : `Severe: ${sevDist.severe}`
+
+        pdf.setFillColor(220, 255, 220)
+        pdf.rect(tableX, finalY, thirdCol, sevRowH, 'FD')
+        pdf.text(lightLabel, tableX + 2, finalY + 5)
+
+        pdf.setFillColor(255, 255, 200)
+        pdf.rect(tableX + thirdCol, finalY, thirdCol, sevRowH, 'FD')
+        pdf.text(modLabel, tableX + thirdCol + 2, finalY + 5)
+
+        pdf.setFillColor(255, 220, 220)
+        pdf.rect(tableX + thirdCol * 2, finalY, thirdCol, sevRowH, 'FD')
+        pdf.text(sevLabel, tableX + thirdCol * 2 + 2, finalY + 5)
+        finalY += sevRowH
+
+        // 维修成本 & 工期行
+        const costInfo = rustAnalysis.estimated_repair_cost_per_m2
+        const daysInfo = rustAnalysis.estimated_repair_days
+        if (costInfo && costInfo.max > 0) {
+          const costRowH = baseRow
+          const costLabel = hasCJK
+            ? `维修成本: ${costInfo.min}~${costInfo.max} ${costInfo.unit}/m²`
+            : `Cost: ${costInfo.min}~${costInfo.max} ${costInfo.unit}/m²`
+          const daysLabel = hasCJK
+            ? `维修工期: ${daysInfo.min}~${daysInfo.max} 天`
+            : `Duration: ${daysInfo.min}~${daysInfo.max} days`
+
+          pdf.setFillColor(230, 240, 255)
+          pdf.rect(tableX, finalY, halfCol, costRowH, 'FD')
+          pdf.text(costLabel, tableX + 2, finalY + 5)
+
+          pdf.rect(tableX + halfCol, finalY, halfCol, costRowH, 'FD')
+          pdf.text(daysLabel, tableX + halfCol + 2, finalY + 5)
+          finalY += costRowH
+        }
+      }
+
       y = finalY + 12 // 下一项的间距
     }
 
