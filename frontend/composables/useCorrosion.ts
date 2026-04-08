@@ -41,6 +41,30 @@ interface ModelItem {
   name: string
 }
 
+interface RustAnalysis {
+  corrosion_count: number
+  stain_count: number
+  corrosion_area_ratio: number
+  stain_area_ratio: number
+  weighted_area_ratio: number
+  safety_score: number
+  aesthetic_score: number
+  severity_distribution: {
+    light: number
+    moderate: number
+    severe: number
+  }
+  estimated_repair_cost_per_m2: {
+    min: number
+    max: number
+    unit: string
+  }
+  estimated_repair_days: {
+    min: number
+    max: number
+  }
+}
+
 interface DetectionMetrics {
   count?: number
   area_ratio?: number
@@ -49,6 +73,7 @@ interface DetectionMetrics {
     label: string
     confidence: number
   }
+  rust_analysis?: RustAnalysis
 }
 
 interface DetectParams {
@@ -220,6 +245,10 @@ export function useCorrosion() {
         label: m.classification.label,
         confidence: m.classification.confidence
       }
+    }
+    // 如果有锈蚀深度分析结果，添加到 metrics
+    if (m.rust_analysis) {
+      met.rust_analysis = m.rust_analysis
     }
     metrics.value = met
     const p: DetectParams = {

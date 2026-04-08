@@ -120,6 +120,58 @@
           <div class="placeholder-box">置信度/IOU: {{ lastParams.conf }} / {{ lastParams.iou }}</div>
           <div class="placeholder-box">输入尺寸/最大检测数: {{ lastParams.imgsz }} / {{ lastParams.max_det }}</div>
         </div>
+
+        <!-- 锈蚀深度分析结果 -->
+        <div v-if="metrics.rust_analysis" class="rust-analysis-section">
+          <h4 class="section-title">工程评估分析</h4>
+          <div class="score-row">
+            <div class="score-card safety" :class="scoreLevel(metrics.rust_analysis.safety_score)">
+              <div class="score-label">安全评分</div>
+              <div class="score-value">{{ metrics.rust_analysis.safety_score }}</div>
+              <div class="score-hint">{{ scoreLevelText(metrics.rust_analysis.safety_score) }}</div>
+            </div>
+            <div class="score-card aesthetic" :class="scoreLevel(metrics.rust_analysis.aesthetic_score)">
+              <div class="score-label">美观评分</div>
+              <div class="score-value">{{ metrics.rust_analysis.aesthetic_score }}</div>
+              <div class="score-hint">{{ scoreLevelText(metrics.rust_analysis.aesthetic_score) }}</div>
+            </div>
+          </div>
+          <div class="metrics-row">
+            <div class="placeholder-box type-corrosion">
+              锈蚀(影响安全): {{ metrics.rust_analysis.corrosion_count }} 处
+              ({{ formatRatio(metrics.rust_analysis.corrosion_area_ratio) }})
+            </div>
+            <div class="placeholder-box type-stain">
+              锈斑(影响美观): {{ metrics.rust_analysis.stain_count }} 处
+              ({{ formatRatio(metrics.rust_analysis.stain_area_ratio) }})
+            </div>
+            <div class="placeholder-box">
+              加权面积比: {{ formatRatio(metrics.rust_analysis.weighted_area_ratio) }}
+            </div>
+          </div>
+          <div class="metrics-row">
+            <div class="placeholder-box severity-light">
+              轻度: {{ metrics.rust_analysis.severity_distribution.light }} 处
+            </div>
+            <div class="placeholder-box severity-moderate">
+              中度: {{ metrics.rust_analysis.severity_distribution.moderate }} 处
+            </div>
+            <div class="placeholder-box severity-severe">
+              重度: {{ metrics.rust_analysis.severity_distribution.severe }} 处
+            </div>
+          </div>
+          <div class="metrics-row" v-if="metrics.rust_analysis.estimated_repair_cost_per_m2.max > 0">
+            <div class="placeholder-box cost-box">
+              预估维修成本: {{ metrics.rust_analysis.estimated_repair_cost_per_m2.min }}
+              ~ {{ metrics.rust_analysis.estimated_repair_cost_per_m2.max }}
+              {{ metrics.rust_analysis.estimated_repair_cost_per_m2.unit }}/m²
+            </div>
+            <div class="placeholder-box cost-box">
+              预估维修工期: {{ metrics.rust_analysis.estimated_repair_days.min }}
+              ~ {{ metrics.rust_analysis.estimated_repair_days.max }} 天
+            </div>
+          </div>
+        </div>
       </div>
 
       <div
@@ -230,6 +282,18 @@ const formatClassificationLabel = (label: string) => {
     'none': '无锈蚀'
   }
   return labelMap[label] || label
+}
+
+const scoreLevel = (score: number) => {
+  if (score >= 80) return 'level-good'
+  if (score >= 60) return 'level-warning'
+  return 'level-danger'
+}
+
+const scoreLevelText = (score: number) => {
+  if (score >= 80) return '良好'
+  if (score >= 60) return '需关注'
+  return '需维修'
 }
 </script>
 
@@ -395,12 +459,91 @@ const formatClassificationLabel = (label: string) => {
   background: var(--card);
   color: var(--text);
 }
+/* 锈蚀深度分析区域 */
+.rust-analysis-section {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.section-title {
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 12px;
+  color: var(--text);
+}
+.score-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.score-card {
+  border-radius: 12px;
+  padding: 16px;
+  text-align: center;
+  border: 2px solid var(--border);
+}
+.score-label {
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.score-value {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.score-hint {
+  font-size: 12px;
+  margin-top: 4px;
+}
+.score-card.level-good {
+  background: rgba(76, 175, 80, 0.08);
+  border-color: rgba(76, 175, 80, 0.4);
+}
+.score-card.level-good .score-value { color: #4caf50; }
+.score-card.level-good .score-hint { color: #4caf50; }
+.score-card.level-warning {
+  background: rgba(255, 152, 0, 0.08);
+  border-color: rgba(255, 152, 0, 0.4);
+}
+.score-card.level-warning .score-value { color: #ff9800; }
+.score-card.level-warning .score-hint { color: #ff9800; }
+.score-card.level-danger {
+  background: rgba(244, 67, 54, 0.08);
+  border-color: rgba(244, 67, 54, 0.4);
+}
+.score-card.level-danger .score-value { color: #f44336; }
+.score-card.level-danger .score-hint { color: #f44336; }
+.type-corrosion {
+  border-left: 3px solid #f44336;
+}
+.type-stain {
+  border-left: 3px solid #ff9800;
+}
+.severity-light {
+  border-left: 3px solid #4ade80;
+}
+.severity-moderate {
+  border-left: 3px solid #facc15;
+}
+.severity-severe {
+  border-left: 3px solid #ef4444;
+}
+.cost-box {
+  font-weight: 500;
+  background: linear-gradient(135deg, rgba(25, 118, 210, 0.06), rgba(25, 118, 210, 0.02));
+  border: 1px solid rgba(25, 118, 210, 0.2);
+}
 @media (max-width: 960px) {
   .top-row {
     grid-template-columns: 1fr;
   }
   .metrics-row {
     grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  }
+  .score-row {
+    grid-template-columns: 1fr;
   }
 }
 </style>

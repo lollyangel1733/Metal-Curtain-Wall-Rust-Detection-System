@@ -24,6 +24,292 @@ except ImportError:
     DeepLab = None
 
 
+# =========================================================
+#  锈蚀深度分析模块 — 区分锈蚀(corrosion)与锈斑(stain)
+#  基于 HSV 颜色空间与纹理特征进行二次分类
+# =========================================================
+
+# 严重程度权重
+_SEVERITY_WEIGHTS = {"light": 1.0, "moderate": 2.0, "severe": 3.0}
+
+# 维修成本参考 (CNY/m²)
+_REPAIR_COST_TABLE = {
+    "light": {"min": 80, "max": 200},
+    "moderate": {"min": 200, "max": 500},
+    "severe": {"min": 500, "max": 1200},
+}
+
+# 维修工期参考 (天/100m²)
+_REPAIR_DAYS_TABLE = {
+    "light": {"min": 1, "max": 2},
+    "moderate": {"min": 2, "max": 5},
+    "severe": {"min": 5, "max": 10},
+}
+
+
+def _classify_region(img_bgr, mask_region):
+    """
+    对单个检测区域进行二次分析：
+    1. 判断类型：corrosion（锈蚀/锈坑，深色氧化，影响安全）
+                 vs stain（锈斑/水渍，浅色痕迹，影响美观）
+    2. 判断严重程度：light / moderate / severe
+
+    方法：
+    - 将区域转换到 HSV 颜色空间
+    - 锈蚀区域通常具有低饱和度、低明度（深褐色/黑色氧化）
+    - 锈斑区域通常具有较高饱和度、较高明度（橙黄色水渍痕迹）
+    - 纹理粗糙度通过 Laplacian 方差衡量
+    """
+    # 提取 ROI 像素
+    roi_pixels = img_bgr[mask_region > 0]
+    if len(roi_pixels) == 0:
+        return "stain", "light"
+
+    hsv_pixels = cv2.cvtColor(
+        roi_pixels.reshape(-1, 1, 3), cv2.COLOR_BGR2HSV
+    ).reshape(-1, 3)
+
+    mean_h = float(np.mean(hsv_pixels[:, 0]))
+    mean_s = float(np.mean(hsv_pixels[:, 1]))
+    mean_v = float(np.mean(hsv_pixels[:, 2]))
+
+    # 纹理粗糙度：Laplacian 方差（仅对有效区域）
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+    laplacian = cv2.Laplacian(gray, cv2.CV_64F)
+    texture_var = float(np.var(laplacian[mask_region > 0])) if np.sum(mask_region) > 0 else 0.0
+
+    # --- 类型判断 ---
+    # 锈蚀(corrosion)：深色氧化层，低明度 + 高纹理粗糙度
+    # 锈斑(stain)：浅色水渍/流淌痕迹，较高明度 + 低纹理
+    is_corrosion = False
+    if mean_v < 120 and texture_var > 500:
+        is_corrosion = True
+    elif mean_v < 80:
+        is_corrosion = True
+    elif mean_s < 60 and mean_v < 150 and texture_var > 300:
+        is_corrosion = True
+
+    region_type = "corrosion" if is_corrosion else "stain"
+
+    # --- 严重程度判断 ---
+    # 综合颜色深度和纹理粗糙度
+    severity_score = 0.0
+    # 明度越低越严重 (0-255 -> 归一化到 0-1，取反)
+    severity_score += (1.0 - mean_v / 255.0) * 0.5
+    # 纹理越粗糙越严重 (归一化，上限 2000)
+    severity_score += min(texture_var / 2000.0, 1.0) * 0.3
+    # 饱和度低（灰化/严重氧化）加分
+    severity_score += (1.0 - mean_s / 255.0) * 0.2
+
+    if severity_score > 0.6:
+        severity = "severe"
+    elif severity_score > 0.35:
+        severity = "moderate"
+    else:
+        severity = "light"
+
+    return region_type, severity
+
+
+def _analyze_rust_regions(img_bgr, contours, mask_clean):
+    """
+    对所有检测到的锈蚀区域进行二次分析，返回 rust_analysis 字典。
+    """
+    h, w = img_bgr.shape[:2]
+    total_pixels = h * w
+
+    corrosion_count = 0
+    stain_count = 0
+    corrosion_pixel_sum = 0
+    stain_pixel_sum = 0
+    weighted_pixel_sum = 0.0
+    severity_dist = {"light": 0, "moderate": 0, "severe": 0}
+    max_severity = "light"
+    severity_order = {"light": 0, "moderate": 1, "severe": 2}
+
+    for cnt in contours:
+        area = cv2.contourArea(cnt)
+        if area < 50:
+            continue
+
+        # 为该轮廓创建单独的 mask
+        region_mask = np.zeros((h, w), dtype=np.uint8)
+        cv2.drawContours(region_mask, [cnt], -1, 255, -1)
+
+        region_type, severity = _classify_region(img_bgr, region_mask)
+        weight = _SEVERITY_WEIGHTS[severity]
+
+        if region_type == "corrosion":
+            corrosion_count += 1
+            corrosion_pixel_sum += area
+        else:
+            stain_count += 1
+            stain_pixel_sum += area
+
+        weighted_pixel_sum += area * weight
+        severity_dist[severity] += 1
+
+        if severity_order[severity] > severity_order[max_severity]:
+            max_severity = severity
+
+    corrosion_area_ratio = float(corrosion_pixel_sum / total_pixels) if total_pixels > 0 else 0.0
+    stain_area_ratio = float(stain_pixel_sum / total_pixels) if total_pixels > 0 else 0.0
+    weighted_area_ratio = float(weighted_pixel_sum / total_pixels) if total_pixels > 0 else 0.0
+
+    # --- 安全评分 (0-100) ---
+    # 基于锈蚀(非锈斑)的加权面积，越小越安全
+    # weighted_area_ratio 上限假设 0.15 为满分差
+    safety_raw = 1.0 - min(weighted_area_ratio / 0.15, 1.0)
+    # 重度锈蚀额外扣分
+    severe_penalty = severity_dist["severe"] * 0.05
+    safety_score = max(0, min(100, int(safety_raw * 100 - severe_penalty * 100)))
+
+    # --- 美观评分 (0-100) ---
+    # 基于全部检测面积（包括锈斑）
+    total_area_ratio = corrosion_area_ratio + stain_area_ratio
+    aesthetic_raw = 1.0 - min(total_area_ratio / 0.10, 1.0)
+    aesthetic_score = max(0, min(100, int(aesthetic_raw * 100)))
+
+    # --- 维修成本估算 ---
+    cost_min = 0
+    cost_max = 0
+    days_min = 0
+    days_max = 0
+    for sev_key, sev_count in severity_dist.items():
+        if sev_count > 0:
+            cost_min += _REPAIR_COST_TABLE[sev_key]["min"] * sev_count
+            cost_max += _REPAIR_COST_TABLE[sev_key]["max"] * sev_count
+            days_min = max(days_min, _REPAIR_DAYS_TABLE[sev_key]["min"])
+            days_max = max(days_max, _REPAIR_DAYS_TABLE[sev_key]["max"])
+
+    return {
+        "corrosion_count": corrosion_count,
+        "stain_count": stain_count,
+        "corrosion_area_ratio": round(corrosion_area_ratio, 6),
+        "stain_area_ratio": round(stain_area_ratio, 6),
+        "weighted_area_ratio": round(weighted_area_ratio, 6),
+        "safety_score": safety_score,
+        "aesthetic_score": aesthetic_score,
+        "severity_distribution": severity_dist,
+        "estimated_repair_cost_per_m2": {
+            "min": cost_min,
+            "max": cost_max,
+            "unit": "CNY",
+        },
+        "estimated_repair_days": {"min": days_min, "max": days_max},
+    }
+
+
+def _analyze_yolo_regions(img_bgr, result):
+    """
+    对 YOLO 检测/分割结果进行二次分析。
+    如果有 mask 数据，使用 mask；否则使用 bbox 近似。
+    """
+    h, w = img_bgr.shape[:2]
+    total_pixels = h * w
+    boxes = result.boxes
+
+    if boxes is None or boxes.xyxy is None or len(boxes.xyxy) == 0:
+        return {
+            "corrosion_count": 0,
+            "stain_count": 0,
+            "corrosion_area_ratio": 0.0,
+            "stain_area_ratio": 0.0,
+            "weighted_area_ratio": 0.0,
+            "safety_score": 100,
+            "aesthetic_score": 100,
+            "severity_distribution": {"light": 0, "moderate": 0, "severe": 0},
+            "estimated_repair_cost_per_m2": {"min": 0, "max": 0, "unit": "CNY"},
+            "estimated_repair_days": {"min": 0, "max": 0},
+        }
+
+    xyxy = boxes.xyxy.cpu().numpy()
+    masks_obj = getattr(result, "masks", None)
+    has_masks = (
+        masks_obj is not None
+        and hasattr(masks_obj, "data")
+        and masks_obj.data.ndim == 3
+        and masks_obj.data.shape[0] > 0
+    )
+
+    corrosion_count = 0
+    stain_count = 0
+    corrosion_pixel_sum = 0
+    stain_pixel_sum = 0
+    weighted_pixel_sum = 0.0
+    severity_dist = {"light": 0, "moderate": 0, "severe": 0}
+
+    for i in range(len(xyxy)):
+        if has_masks:
+            single_mask = masks_obj.data[i].cpu().numpy()
+            region_mask = (single_mask > 0.5).astype(np.uint8) * 255
+            if region_mask.shape != (h, w):
+                region_mask = cv2.resize(region_mask, (w, h), interpolation=cv2.INTER_NEAREST)
+        else:
+            x1, y1, x2, y2 = xyxy[i]
+            x1, y1 = max(0, int(x1)), max(0, int(y1))
+            x2, y2 = min(w, int(x2)), min(h, int(y2))
+            region_mask = np.zeros((h, w), dtype=np.uint8)
+            region_mask[y1:y2, x1:x2] = 255
+
+        area = float(np.sum(region_mask > 0))
+        if area < 50:
+            continue
+
+        region_type, severity = _classify_region(img_bgr, region_mask)
+        weight = _SEVERITY_WEIGHTS[severity]
+
+        if region_type == "corrosion":
+            corrosion_count += 1
+            corrosion_pixel_sum += area
+        else:
+            stain_count += 1
+            stain_pixel_sum += area
+
+        weighted_pixel_sum += area * weight
+        severity_dist[severity] += 1
+
+    corrosion_area_ratio = corrosion_pixel_sum / total_pixels if total_pixels > 0 else 0.0
+    stain_area_ratio = stain_pixel_sum / total_pixels if total_pixels > 0 else 0.0
+    weighted_area_ratio = weighted_pixel_sum / total_pixels if total_pixels > 0 else 0.0
+
+    safety_raw = 1.0 - min(weighted_area_ratio / 0.15, 1.0)
+    severe_penalty = severity_dist["severe"] * 0.05
+    safety_score = max(0, min(100, int(safety_raw * 100 - severe_penalty * 100)))
+
+    total_area_ratio = corrosion_area_ratio + stain_area_ratio
+    aesthetic_raw = 1.0 - min(total_area_ratio / 0.10, 1.0)
+    aesthetic_score = max(0, min(100, int(aesthetic_raw * 100)))
+
+    cost_min = 0
+    cost_max = 0
+    days_min = 0
+    days_max = 0
+    for sev_key, sev_count in severity_dist.items():
+        if sev_count > 0:
+            cost_min += _REPAIR_COST_TABLE[sev_key]["min"] * sev_count
+            cost_max += _REPAIR_COST_TABLE[sev_key]["max"] * sev_count
+            days_min = max(days_min, _REPAIR_DAYS_TABLE[sev_key]["min"])
+            days_max = max(days_max, _REPAIR_DAYS_TABLE[sev_key]["max"])
+
+    return {
+        "corrosion_count": corrosion_count,
+        "stain_count": stain_count,
+        "corrosion_area_ratio": round(corrosion_area_ratio, 6),
+        "stain_area_ratio": round(stain_area_ratio, 6),
+        "weighted_area_ratio": round(weighted_area_ratio, 6),
+        "safety_score": safety_score,
+        "aesthetic_score": aesthetic_score,
+        "severity_distribution": severity_dist,
+        "estimated_repair_cost_per_m2": {
+            "min": cost_min,
+            "max": cost_max,
+            "unit": "CNY",
+        },
+        "estimated_repair_days": {"min": days_min, "max": days_max},
+    }
+
+
 def _get_model(model_path, model_type):
     if model_type == "deeplab":
         if DeepLab is None:
@@ -167,6 +453,9 @@ def run_inference(image_path, model_path, output_path, conf, iou, imgsz, max_det
             float(conf_sum / rust_blob_count) if rust_blob_count > 0 else 0.0
         )
 
+        # 二次分析：锈蚀/锈斑分类、深度权重、安全评分
+        stats["rust_analysis"] = _analyze_rust_regions(img_bgr, contours, mask_clean)
+
     else:
         # YOLO
         img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
@@ -179,18 +468,76 @@ def run_inference(image_path, model_path, output_path, conf, iou, imgsz, max_det
             verbose=False,
         )
         res = results[0]
-        annotated_bgr = (
-            res.plot()
-        )  # plot() returns BGR numpy array by default in recent versions, check version
-        # If output is RGB, convert to BGR. Ultralytics plot usually returns BGR for cv2 compatibility.
-        # But to be safe:
-        # annotated_bgr = cv2.cvtColor(res.plot(), cv2.COLOR_RGB2BGR)
-        # Actually res.plot() returns a BGR numpy array suitable for cv2.imshow
 
-        count, area, avg = _compute_yolo_stats(res, (h, w))
-        stats["count"] = count
-        stats["area_ratio"] = area
-        stats["avg_conf"] = avg
+        # Check if classification result
+        if hasattr(res, "probs") and res.probs is not None:
+            # === Classification Logic ===
+            # 1. Extract Classification Info
+            class_names = model.names
+            top1_index = int(res.probs.top1)
+            top1_name = class_names[top1_index]
+            top1_conf = float(res.probs.top1conf.item())
+
+            # 2. Run Segmentation (rust_seg_v2) for visual result
+            seg_model_path = os.path.join(os.getcwd(), "runs", "rust_seg_v2", "weights", "best.pt")
+            if not os.path.exists(seg_model_path):
+                # Fallback: try relative to script if cwd is wrong
+                script_dir = os.path.dirname(os.path.abspath(__file__))
+                seg_model_path = os.path.join(script_dir, "..", "runs", "rust_seg_v2", "weights", "best.pt")
+            
+            if not os.path.exists(seg_model_path):
+                print(f"Warning: Segmentation model not found at {seg_model_path}, using classification plot", file=sys.stderr)
+                # res.plot() returns RGB because input was RGB
+                annotated_rgb = res.plot()
+                annotated_bgr = cv2.cvtColor(annotated_rgb, cv2.COLOR_RGB2BGR)
+                # Dummy stats
+                stats["count"] = 0
+                stats["area_ratio"] = 0.0
+                stats["avg_conf"] = top1_conf
+            else:
+                seg_model = YOLO(seg_model_path)
+                seg_results = seg_model.predict(
+                    source=img_rgb,
+                    conf=conf,
+                    iou=iou,
+                    imgsz=imgsz,
+                    max_det=max_det,
+                    verbose=False
+                )
+                seg_res = seg_results[0]
+                
+                # seg_res.plot() returns RGB because input was RGB
+                annotated_rgb = seg_res.plot()
+                annotated_bgr = cv2.cvtColor(annotated_rgb, cv2.COLOR_RGB2BGR)
+                
+                count, area, avg = _compute_yolo_stats(seg_res, (h, w))
+                stats["count"] = count
+                stats["area_ratio"] = area
+                stats["avg_conf"] = avg
+
+                # 二次分析：锈蚀/锈斑分类
+                stats["rust_analysis"] = _analyze_yolo_regions(img_bgr, seg_res)
+
+            # Add classification info to stats
+            stats["classification"] = {
+                "label": top1_name,
+                "confidence": top1_conf
+            }
+
+        else:
+            # === Detection/Segmentation Logic ===
+            # res.plot() returns the image in the same channel format as input source (RGB in our case)
+            annotated_rgb = res.plot()
+            # Convert RGB back to BGR for cv2.imwrite
+            annotated_bgr = cv2.cvtColor(annotated_rgb, cv2.COLOR_RGB2BGR)
+
+            count, area, avg = _compute_yolo_stats(res, (h, w))
+            stats["count"] = count
+            stats["area_ratio"] = area
+            stats["avg_conf"] = avg
+
+            # 二次分析：锈蚀/锈斑分类
+            stats["rust_analysis"] = _analyze_yolo_regions(img_bgr, res)
 
     # 4. 保存结果图
     cv2.imwrite(output_path, annotated_bgr)
